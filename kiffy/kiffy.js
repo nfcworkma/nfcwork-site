@@ -16,6 +16,9 @@
   const ADMIN = String(window.ADMIN_EMAIL || "").trim().toLowerCase();
   const WHATSAPP = typeof CONFIG !== "undefined" && CONFIG.whatsapp ? CONFIG.whatsapp : "";
   const NATIF = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  // dans l'app iOS, /kiffy/ est embarqué seul (capacitor://localhost) : « ../assets » n'existe pas → photos et vignettes en « ? ».
+  // On les prend donc toujours sur le site dans l'app native.
+  const ASSETS = NATIF ? SITE + "/assets" : "../assets";
 
   /* écran fixe comme une app : pas de zoom à deux doigts (iOS ignore user-scalable=no dans Safari) ;
      clavier ouvert → le champ actif est ramené dans la partie visible de #app (la page elle-même ne défile pas) */
@@ -122,8 +125,8 @@
     autre: M("Autre", "Une surprise offerte", "visites", ["-10 % sur la prochaine visite", "Cadeau surprise"], "", "sparkles")
   };
   const AVEC_PHOTO = k => k && !METIERS[k].ico;
-  const photoMetier = k => AVEC_PHOTO(k) ? `../assets/wallet/fond-${k}.png` : "";
-  const vignetteMetier = k => AVEC_PHOTO(k) ? `../assets/wallet/vignettes/fond-${k}.jpg` : "";
+  const photoMetier = k => AVEC_PHOTO(k) ? `${ASSETS}/wallet/fond-${k}.png` : "";
+  const vignetteMetier = k => AVEC_PHOTO(k) ? `${ASSETS}/wallet/vignettes/fond-${k}.jpg` : "";
   const nomMetier = k => (METIERS[k] || METIERS.autre).nom;
   const COULEURS = ["#16C172", "#0A0A0A", "#1C5FD4", "#0EA5E9", "#7C3AED", "#C026D3", "#DB2777", "#E11D48", "#C8453D", "#EA580C", "#F59E0B", "#EAB308", "#84CC16", "#0F766E", "#14532D", "#7A2048", "#78350F", "#64748B"];
   const clair = hex => { const h = String(hex || "#16C172").replace("#", ""); const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16); return 0.299 * r + 0.587 * g + 0.114 * b > 170; };
@@ -610,7 +613,7 @@
   /* ================= SCANNER ================= */
   // caméra : BarcodeDetector si le téléphone l'a, sinon jsQR (assets/js/jsQR.js)
   let jsqrPret = null;
-  const chargerJsQR = () => jsqrPret || (jsqrPret = new Promise((ok, ko) => { const s = document.createElement("script"); s.src = "../assets/js/jsQR.js"; s.onload = ok; s.onerror = ko; document.head.appendChild(s); }));
+  const chargerJsQR = () => jsqrPret || (jsqrPret = new Promise((ok, ko) => { const s = document.createElement("script"); s.src = ASSETS + "/js/jsQR.js"; s.onload = ok; s.onerror = ko; document.head.appendChild(s); }));
   function lireCode(txt) {
     const t = String(txt || "").trim();
     try { const u = new URL(t); const c = u.searchParams.get("c"); if (c && /\/f\/?$/.test(u.pathname) && /^[\w-]{6,60}$/.test(c)) return c; } catch (e) {}
@@ -1540,7 +1543,7 @@
   const K = {
     $, $$, esc, app, db, auth, FV, TS, ic, S, toast, erreur, ms, moisCle, moisPlus, nomMois, jourPlus, ilya, quand, dateCourte, initiale, prenom, masque, rid,
     feuille, confirmer, aller, appel, logoHTML, clair, nomMetier, objectif, unite, statut, impayes, etat, navAdmin, brancherNavAdmin, chargerAdmin, journal, fichier, csv, chargerJs,
-    SITE, WHATSAPP, WALLET, APPLE_WS, TARIF, NATIF, PRIX,
+    SITE, ASSETS, WHATSAPP, WALLET, APPLE_WS, TARIF, NATIF, PRIX,
     get user() { return user; }, get progs() { return progsAdmin; }, get archives() { return progsArchives; }, get cartes() { return cartesTout; }, get paiements() { return paiementsAdmin; },
     faceAdmin: { dispo: () => !!FN(), actif: () => faceOk(), activer: () => proposerFaceId(true), desactiver: () => { lsSet("kiffy-face-admin", null); lsSet("kiffy-face-admin-non", "1"); } },
     nouveauCodeAdmin: async () => { await db.doc("kiffyAdmin/securite").delete(); ssSet("kiffy-admin-ok", null); route(); },

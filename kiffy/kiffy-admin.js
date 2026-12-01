@@ -707,11 +707,11 @@ window.KiffyAdminModule = function (K) {
   // PDF au design Kiffy / NFC WORK (A4, français)
   let logoPdf = null;
   // logo réduit (500 px) sur fond blanc, en JPEG : un PDF léger (~30 Ko) à envoyer sur WhatsApp
-  const imageData = src => new Promise((ok, ko) => { const i = new Image(); i.onload = () => { const w = Math.min(500, i.naturalWidth), h = Math.round(i.naturalHeight * w / i.naturalWidth), c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(i, 0, 0, w, h); ok({ data: c.toDataURL("image/jpeg", 0.9), w, h }); }; i.onerror = ko; i.src = src; });
+  const imageData = src => new Promise((ok, ko) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => { const w = Math.min(500, i.naturalWidth), h = Math.round(i.naturalHeight * w / i.naturalWidth), c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(i, 0, 0, w, h); ok({ data: c.toDataURL("image/jpeg", 0.9), w, h }); }; i.onerror = ko; i.src = src; });
   const latin = t => String(t == null ? "" : t).replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[  ]/g, " ").replace(/[–—]/g, "-").replace(/…/g, "...").replace(/[^\x00-\xFF]/g, "");
   async function pdf(d) {
     await K.chargerJs("vendor/jspdf.umd.min.js");
-    if (!logoPdf) logoPdf = await imageData("../assets/img/logo-nfcwork-full.png").catch(() => null);
+    if (!logoPdf) logoPdf = await imageData(K.ASSETS + "/img/logo-nfcwork-full.png").catch(() => null);
     // règle de marque : toujours « NFC WORK » (même si « Mon entreprise » a été rempli autrement) ; nfcwork.ma et l'e-mail ne bougent pas
     const marque = t => String(t || "").replace(/\bnfc[ -]?work\b(?!\.[a-z])/gi, "NFC WORK");
     const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" }), e0 = d.entreprise || {}, c = d.client || {};
