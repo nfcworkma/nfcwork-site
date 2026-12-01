@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tarifs Kiffy</title>
+<meta name="robots" content="noindex">
+<!-- Fiche tarifs KIFFY (A4) à montrer / laisser au commerçant. Imprimer : A4, marges « aucune », arrière-plans activés. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Inter:wght@500;600;700;800&family=Cairo:wght@600;700;800&display=swap">
+<style>
+:root{--v:#16C172;--vc:#E8F8F0;--n:#0A0A0A;--g:#5E6A64;--l:#E3EAE6}
+@page{size:210mm 297mm;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;background:#E9EEEB;font-family:Inter,system-ui,sans-serif;color:var(--n);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;height:297mm;margin:0 auto;background:#fff;position:relative;overflow:hidden;padding:11mm 13mm 9mm;display:flex;flex-direction:column}
+.page>*{flex-shrink:0}
+@media screen{body{padding:24px 0}.page{box-shadow:0 18px 40px rgba(0,0,0,.14);border-radius:6mm}}
+@media print{html,body{background:#fff}}
+.ar{font-family:Cairo,sans-serif;direction:rtl}
+.bg{position:absolute;right:-40mm;top:-40mm;width:120mm;height:120mm;pointer-events:none}
+header{display:flex;justify-content:space-between;align-items:flex-start;position:relative}
+.logo{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:44px;letter-spacing:-1.8px;line-height:.9}
+.logo small{display:block;font-family:Inter;font-weight:700;font-size:11px;letter-spacing:.4px;margin-top:2mm;color:var(--g)}
+.tag{text-align:right;font-size:12px;color:var(--g);font-weight:600;line-height:1.5}
+.tag b{color:var(--n)}
+h1{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:28px;letter-spacing:-1px;line-height:1.08;margin:6mm 0 1.5mm;max-width:150mm}
+h1 em{font-style:normal;color:var(--v)}
+.sub{font-size:13.5px;color:var(--g);font-weight:500;margin:0}
+.sub.ar{font-size:15px;color:var(--n);font-weight:700;margin-top:1mm;text-align:left}
+/* offre phare */
+.phare{margin-top:5mm;border-radius:6mm;background:var(--n);color:#fff;padding:6mm 7mm;display:grid;grid-template-columns:1fr 62mm;gap:7mm;position:relative;overflow:hidden}
+.phare svg.r{position:absolute;right:-10mm;bottom:-22mm;width:80mm;height:80mm}
+.badge{display:inline-flex;align-items:center;gap:1.5mm;background:var(--v);color:var(--n);font-weight:800;font-size:11px;letter-spacing:.5px;text-transform:uppercase;padding:1.3mm 3mm;border-radius:99px}
+.phare h2{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:28px;letter-spacing:-.8px;margin:3mm 0 1mm}
+.phare .q{font-size:12.5px;color:#B9C4BE;font-weight:600}
+.phare ul{list-style:none;padding:0;margin:3.5mm 0 0;display:grid;gap:1.6mm}
+.phare li{display:flex;gap:2.5mm;align-items:flex-start;font-size:13px;font-weight:600;line-height:1.35}
+.ck{flex:none;width:4.6mm;height:4.6mm;border-radius:50%;background:var(--v);display:flex;align-items:center;justify-content:center;margin-top:.3mm}
+.prix{position:relative;align-self:center;text-align:center;background:#161A18;border:1px solid #2A302D;border-radius:5mm;padding:5mm 4mm}
+.prix .barre{font-size:13px;color:#8D9993;text-decoration:line-through;font-weight:600}
+.prix .gros{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:54px;letter-spacing:-2px;line-height:1;color:var(--v);margin-top:1mm}
+.prix .gros span{font-size:20px;letter-spacing:0}
+.prix .u{font-size:12px;color:#B9C4BE;font-weight:600;margin-top:1mm}
+.prix .ensuite{margin-top:3mm;padding-top:3mm;border-top:1px solid #2A302D;font-size:12px;font-weight:600;color:#fff}
+.places{margin-top:3.5mm;display:flex;justify-content:center;gap:1.4mm}
+.places i{width:3.6mm;height:3.6mm;border-radius:1mm;border:1.4px solid var(--v)}
+.places-l{font-size:10.5px;color:#B9C4BE;margin-top:1.4mm;font-weight:600}
+/* abonnements */
+.titre2{display:flex;align-items:baseline;justify-content:space-between;margin:5mm 0 2.5mm}
+.titre2 h3{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:19px;letter-spacing:-.4px;margin:0}
+.titre2 span{font-size:12px;color:var(--g);font-weight:600}
+.plans{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4mm}
+.plan{border:1.4px solid var(--l);border-radius:5mm;padding:4mm 4mm;display:flex;flex-direction:column}
+.plan.pro{border-color:var(--v);background:var(--vc)}
+.plan h4{margin:0;font-size:15px;font-weight:800;display:flex;justify-content:space-between;align-items:center}
+.plan h4 small{font-size:9.5px;font-weight:800;background:var(--v);color:var(--n);padding:.8mm 2mm;border-radius:99px;letter-spacing:.3px;text-transform:uppercase}
+.plan .m{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:32px;letter-spacing:-1px;margin-top:2mm;line-height:1}
+.plan .m span{font-size:13px;font-family:Inter;font-weight:700;letter-spacing:0;color:var(--g)}
+.plan .i{font-size:11.5px;color:var(--g);font-weight:600;margin-top:1.5mm}
+.plan ul{list-style:none;padding:0;margin:3mm 0 0;display:grid;gap:1.2mm}
+.plan li{font-size:11px;font-weight:600;line-height:1.35;display:flex;gap:2mm}
+.plan li:before{content:"";flex:none;width:1.6mm;height:1.6mm;border-radius:50%;background:var(--v);margin-top:1.6mm}
+.plan .eco{margin-top:auto;padding-top:3mm;font-size:11px;font-weight:800;color:#0E8A50}
+/* bandeau */
+.inclus{margin-top:4mm;display:grid;grid-template-columns:repeat(2,1fr);gap:2mm 3mm}
+.inc{background:#F4F7F5;border-radius:3mm;padding:2.2mm 3mm;display:flex;align-items:center;gap:2.5mm;font-size:11px;font-weight:700;line-height:1.3}
+.inc svg{flex:none;color:var(--v);width:18px;height:18px}
+.comp{margin-top:4mm;display:flex;align-items:center;gap:4mm;border:1.4px dashed var(--l);border-radius:4mm;padding:3.5mm 4.5mm;font-size:12.5px;font-weight:600}
+.comp b{color:#0E8A50}
+footer{margin-top:auto;padding-bottom:0;display:flex;justify-content:space-between;align-items:flex-end;border-top:1px solid var(--l);padding-top:4mm;font-size:11.5px;color:var(--g);font-weight:600;line-height:1.55}
+footer b{color:var(--n)}
+.cta{background:var(--v);color:var(--n);font-weight:800;border-radius:3mm;padding:2.5mm 4mm;font-size:12.5px;text-align:center}
+</style>
+</head>
+<body>
+<div class="page">
+  <svg class="bg" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#16C172" stroke-width="1.2"><circle cx="100" cy="100" r="30" stroke-opacity=".25"/><circle cx="100" cy="100" r="50" stroke-opacity=".2"/><circle cx="100" cy="100" r="70" stroke-opacity=".14"/><circle cx="100" cy="100" r="90" stroke-opacity=".09"/></g></svg>
+  <header>
+    <div class="logo">kiffy<small>by NFC WORK</small></div>
+    <div class="tag"><b>Tarifs 2026</b><br>Kénitra · Maroc</div>
+  </header>
+
+  <h1>Vos clients <em>reviennent</em>.<br>Vous gagnez plus.</h1>
+  <p class="sub">La carte de fidélité digitale dans Apple Wallet et Google Wallet, aux couleurs et au logo de votre commerce.</p>
+  <p class="sub ar">الكليان ديالك كيرجعو، وانت كتربح كثر</p>
+
+  <section class="phare">
+    <svg class="r" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#16C172" stroke-width="2"><circle cx="100" cy="100" r="40" stroke-opacity=".2"/><circle cx="100" cy="100" r="65" stroke-opacity=".13"/><circle cx="100" cy="100" r="90" stroke-opacity=".08"/></g></svg>
+    <div style="position:relative">
+      <span class="badge">★ Offre de lancement</span>
+      <h2>Pack Lancement</h2>
+      <div class="q">Réservé aux 10 premiers commerces de Kénitra</div>
+      <ul>
+        <li><span class="ck"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span>Plaque NFC + QR 10 × 10 cm, code unique</li>
+        <li><span class="ck"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span>Sticker vitrine explicatif pour vos clients</li>
+        <li><span class="ck"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span>Design de votre carte (couleurs, logo, photo)</li>
+        <li><span class="ck"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span>Installation et formation sur place, le jour même</li>
+        <li><span class="ck"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span><span><b style="color:#16C172">3 mois Pro inclus</b> : toutes les fonctions</span></li>
+      </ul>
+    </div>
+    <div class="prix">
+      <div class="barre">Valeur 1 237 DH</div>
+      <div class="gros">990<span> DH</span></div>
+      <div class="u">payé une seule fois</div>
+      <div class="ensuite">Ensuite dès 149 DH / mois<br><span style="color:#B9C4BE;font-weight:600">sans engagement</span></div>
+      <div class="places"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="places-l">10 places seulement</div>
+    </div>
+  </section>
+
+  <div class="titre2"><h3>Abonnements</h3><span>Installation 490 DH · plaque + sticker + design + formation</span></div>
+  <div class="plans">
+    <div class="plan">
+      <h4>Essentiel</h4>
+      <div class="m">149<span> DH / mois</span></div>
+      <div class="i">+ installation 490 DH</div>
+      <ul>
+        <li>Carte Apple Wallet + Google Wallet à vos couleurs</li>
+        <li>Tampons avec votre logo, cadeau au choix</li>
+        <li>App gérant : scan QR, liste des clients</li>
+        <li>Message d’anniversaire automatique</li>
+      </ul>
+    </div>
+    <div class="plan pro">
+      <h4>Pro <small>Le plus choisi</small></h4>
+      <div class="m">249<span> DH / mois</span></div>
+      <div class="i">+ installation 490 DH</div>
+      <ul>
+        <li>Tout Essentiel, plus :</li>
+        <li>Notifications promo à tous vos clients</li>
+        <li>Équipe : employés avec code PIN</li>
+        <li>Photo personnalisée de la carte</li>
+        <li>Support prioritaire WhatsApp</li>
+      </ul>
+    </div>
+    <div class="plan">
+      <h4>Pro · 1 an</h4>
+      <div class="m">2 490<span> DH / an</span></div>
+      <div class="i">Installation offerte</div>
+      <ul>
+        <li>Toutes les fonctions Pro pendant 12 mois</li>
+        <li>Plaque, sticker, design et formation inclus</li>
+        <li>Un seul paiement, zéro souci</li>
+      </ul>
+      <div class="eco">Vous économisez 988 DH</div>
+    </div>
+  </div>
+
+  <div class="inclus">
+    <div class="inc"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>Aucune application à télécharger pour vos clients</div>
+    <div class="inc"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3H4a4 4 0 0 0 2-3v-3a7 7 0 0 1 4-6M9 17v1a3 3 0 0 0 6 0v-1"/></svg>Notification à chaque tampon, avec votre logo</div>
+    <div class="inc"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6"/></svg>Installé dans votre commerce en 30 minutes</div>
+    <div class="inc"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>Vos clients et vos données restent à vous</div>
+  </div>
+
+  <div class="comp"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#16C172" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
+    <span>149 DH par mois, c’est <b>5 DH par jour</b> : moins qu’un café. Ailleurs, la même chose coûte jusqu’à 499 DH par mois.</span></div>
+
+  <footer>
+    <div><b>NFC WORK</b> · Kénitra<br>WhatsApp : +212 6 20 66 60 27 · nfcwork.ma/kiffy · Instagram @kiffy.ma<br>Paiement : espèces ou virement. Prix en dirhams.</div>
+    <div class="cta">Démo gratuite<br>en 1 minute</div>
+  </footer>
+</div>
+</body>
+</html>
