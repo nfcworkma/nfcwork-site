@@ -336,6 +336,7 @@
       case "client": return ecranClient(a);
       case "message": return ecranMessage();
       case "anniversaires": return ecranAnniversaires();
+      case "parrainage": return ecranParrainage(rafraichissement);
       case "reglages": return ecranReglages();
       case "equipe": return ecranEquipe();
       default: return ecranAccueil();
@@ -745,11 +746,12 @@
           <div class="reste">${S.cadeau(18, "#0A0A0A")} ${esc(P.recompense || "Une récompense")} · ${pts >= obj ? "prêt à offrir !" : `encore ${obj - pts} ${esc(u)}`}</div>
         </div>
         ${P.actif === false ? `<div class="pause">Commerce en pause : ajout impossible.</div>` : ""}
+        ${!emp && c.parrainage === "en_attente" ? `<div class="kv carte" style="padding:12px 14px">${ic("user-plus", 18)}<span style="flex:1">Client parrainé : sa 1re visite valide le parrainage.</span></div>` : ""}
         ${P.type === "montant" ? `<label class="champ">Montant de l’achat (DH)<input id="mt" type="number" inputmode="decimal" min="1" placeholder="Ex. 120"></label><div class="muted" style="font-size:12.5px;margin-top:-8px">${esc(P.dhParPoint || 10)} DH = 1 point</div>` : ""}
         <button class="btn-noir gros" id="ajout" ${P.actif === false ? "disabled" : ""}>${S.plus(24, "#16C172")}${P.type === "montant" ? "Ajouter les points" : "Ajouter 1 visite"}</button>
         ${!emp && pts >= obj ? `<button class="btn-vert" id="cadeau">${S.cadeau(20, "#0A0A0A")} Offrir le cadeau</button>` : ""}
         ${equipe ? `<div class="carte"><h3>Qui a servi le client ?</h3><div class="qui-servi">${actifs().map(e => `<button data-e="${esc(e.id)}">${esc(e.nom)}</button>`).join("")}</div></div>` : ""}
-        ${emp ? "" : `<div class="carte"><h3>Historique</h3>${(c.hist || []).length ? c.hist.slice(0, 8).map(h => `<div class="histo"><span>${h.a === "visite" ? `+${h.n} ${h.n > 1 ? "points" : "visite"}` : h.a === "cadeau" ? "Cadeau offert" : h.a === "ajust" ? `${h.n > 0 ? "+" : ""}${h.n} point${Math.abs(h.n) > 1 ? "s" : ""} (${esc(h.motif || "correction")})` : "-1 point"}${h.e ? " · " + esc(h.e) : ""}</span><span class="q">${esc(quand(h.t))}</span></div>`).join("") : `<div class="vide" style="padding:10px 0 4px">Les prochaines visites s’afficheront ici.</div>`}</div>
+        ${emp ? "" : `<div class="carte"><h3>Historique</h3>${(c.hist || []).length ? c.hist.slice(0, 8).map(h => `<div class="histo"><span>${h.a === "visite" ? `+${h.n} ${h.n > 1 ? "points" : "visite"}` : h.a === "cadeau" ? "Cadeau offert" : h.a === "ajust" ? `${h.n > 0 ? "+" : ""}${h.n} point${Math.abs(h.n) > 1 ? "s" : ""} (${esc(h.motif || "correction")})` : h.a === "parrain" ? `+${h.n} parrainage` : h.a === "bienvenue" ? `+${h.n} bienvenue (parrainé)` : "-1 point"}${h.e ? " · " + esc(h.e) : ""}</span><span class="q">${esc(quand(h.t))}</span></div>`).join("") : `<div class="vide" style="padding:10px 0 4px">Les prochaines visites s’afficheront ici.</div>`}</div>
         <div class="actions-g"><button class="btn-clair" id="moins">Retirer 1 point</button><button class="btn-clair danger" id="suppr">${ic("trash", 16)} Supprimer</button></div>`}
       </div></div>`;
     brancherAdmin();
@@ -893,7 +895,8 @@
           <div style="flex:1;min-width:0"><b style="display:block;font-size:17px">${esc(P.nom)}</b><span style="font-size:13px;color:#5B665F">${esc(nomMetier(P.metier))}${P.ville ? " · " + esc(P.ville) : ""}</span></div></div>
         <div class="carte menu"><div class="sect">CE QUE VOUS POUVEZ CHANGER</div>
           ${opt("r-prog", ic("target"), "Objectif et récompense", `${objectif(P)} ${unite(P)}`)}
-          ${opt("r-anniv", ic("cake"), "Anniversaires", P.cadeauAnniv || "")}</div>
+          ${opt("r-anniv", ic("cake"), "Anniversaires", P.cadeauAnniv || "")}
+          ${opt("r-parrain", ic("user-plus"), "Parrainage", P.parrainActif === true ? "activé" : "désactivé")}</div>
         <div class="carte menu"><div class="sect" style="display:flex;align-items:center;gap:6px">${ic("lock", 14)} DESIGN DE LA CARTE · NFC WORK</div>
           ${opt("r-design", ic("palette"), "Logo, couleur, photo, nom", "")}
           ${opt("r-lieu", ic("map-pin"), "Adresses et liens", nbLieux ? `${nbLieux} lieu${nbLieux > 1 ? "x" : ""}` : "")}
@@ -914,6 +917,7 @@
     $("#r-design").onclick = () => designLecture();
     $("#r-prog").onclick = () => reglageProgramme();
     $("#r-anniv").onclick = () => aller("#/anniversaires");
+    $("#r-parrain").onclick = () => aller("#/parrainage");
     $("#r-lieu").onclick = () => designLecture(true);
     if ($("#r-face")) $("#r-face").onclick = async () => {
       if (faceOk()) { if (await confirmer("Désactiver Face ID ?", "L’espace du gérant s’ouvrira avec le code du gérant.", "Désactiver")) { lsSet(cleFace(), null); lsSet(cleFace() + "-non", "1"); toast("Face ID désactivé"); ecranReglages(true); } }
@@ -999,6 +1003,59 @@
       img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("illisible")); };
       img.src = url;
     });
+  }
+
+  /* ================= PARRAINAGE ================= */
+  // réglages par commerce (désactivé par défaut) + liste des parrainages (Cloud Function kiffyParrainage, la collection est fermée)
+  const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
+  const reglesParrain = p => { const n = (v, d, a, b) => { const x = parseInt(v, 10); return Number.isFinite(x) ? Math.min(b, Math.max(a, x)) : d; };
+    return { actif: p.parrainActif === true, tampons: n(p.parrainTampons, 1, 1, 20), bonus: n(p.parrainBonus, 0, 0, 20), plafond: n(p.parrainPlafond, 5, 1, 100) }; };
+  let parrainages = null, parrainagesPid = "";
+  async function ecranParrainage(rafraichi) {
+    const R = reglesParrain(P), dateC = t => t ? new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "";
+    if (parrainagesPid !== P.id) { parrainages = null; parrainagesPid = P.id; }
+    const ligneP = x => `<a class="ligne" href="#/client/${esc(x.filleulCid)}"><span class="av">${esc(initiale(x.filleul))}</span><span class="txt"><b>${esc(prenom(x.parrain))} → ${esc(prenom(x.filleul))}</b>
+      <span>${x.statut === "valide" ? `Validé le ${esc(dateC(x.valideLe))}${x.tampons ? ` · +${x.tampons} au parrain` : ""}${x.bonus ? ` · +${x.bonus} au filleul` : ""}${x.motif ? ` · ${esc(x.motif)}` : ""}` : x.statut === "annule" ? `Annulé · ${esc(x.motif || "")}` : `Inscrit le ${esc(dateC(x.creeLe))} · attend sa 1re visite`}</span></span>
+      <span class="tag ${x.statut === "valide" ? "menthe" : x.statut === "annule" ? "rouge" : "jaune"}">${x.statut === "valide" ? "Validé" : x.statut === "annule" ? "Annulé" : "En attente"}</span></a>`;
+    const L = parrainages || [], att = L.filter(x => x.statut === "en_attente"), val = L.filter(x => x.statut !== "en_attente");
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
+      <div class="barre"><a class="retour" href="#/reglages" aria-label="Retour">${S.retour()}</a><span class="t">Parrainage</span>${ic("user-plus", 20)}</div>
+      <div class="page">
+        <div class="carte" style="display:flex;flex-direction:column;gap:10px">
+          <div class="kv"><b style="font-size:15px">Parrainage ${R.actif ? "activé" : "désactivé"}</b><button class="inter${R.actif ? " on" : ""}" id="pa-on" aria-label="Activer le parrainage"></button></div>
+          <div class="muted" style="font-size:13px">Chaque client reçoit son lien dans sa carte Wallet. Quand un ami crée sa carte avec ce lien, le parrain gagne ses ${esc(P.type === "montant" ? "points" : "tampons")} à la <b>1re visite</b> de l’ami (validée par vous).</div></div>
+        <div class="carte" style="display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center"><h3>Récompenses</h3><button class="lien" id="pa-mod">Modifier</button></div>
+          <div class="kv"><span>Offert au parrain</span><b>${esc(nbTampons(P, R.tampons))}</b></div>
+          <div class="kv"><span>Bonus pour le filleul</span><b>${R.bonus ? esc(nbTampons(P, R.bonus)) : "aucun"}</b></div>
+          <div class="kv"><span>Plafond par parrain et par mois</span><b>${R.plafond}</b></div></div>
+        <div class="carte liste" style="padding-bottom:8px">
+          ${parrainages === null ? `<div class="vide">Chargement…</div>` : !L.length ? `<div class="vide">Aucun parrainage pour l’instant.</div>`
+            : `<div class="sect">EN ATTENTE (${att.length})</div>${att.length ? att.map(ligneP).join("") : `<div class="vide" style="padding:8px 0">Aucun.</div>`}
+               <div class="sect">VALIDÉS (${val.length})</div>${val.length ? val.map(ligneP).join("") : `<div class="vide" style="padding:8px 0">Aucun.</div>`}`}</div>
+        <div class="petit">Un client ne peut pas se parrainer lui-même, un ami n’est parrainé qu’une fois, et seulement s’il n’avait pas de carte ici.</div>
+      </div>${nav("reglages")}</div>`;
+    brancherAdmin();
+    $("#pa-on").onclick = async () => {
+      if (!(await pinGerant())) return;
+      try { await appel("kiffyReglages", { pid: P.id, champs: { parrainActif: !R.actif } }); toast(!R.actif ? "Parrainage activé : les cartes Wallet se mettent à jour" : "Parrainage désactivé", true); } catch (e) { erreur(e); }
+    };
+    $("#pa-mod").onclick = async () => {
+      if (!(await pinGerant())) return;
+      const u = P.type === "montant" ? "points" : "tampons";
+      const f = feuille(`<h2>Récompenses du parrainage</h2>
+        <label class="champ">${u.charAt(0).toUpperCase() + u.slice(1)} offerts au parrain<input id="pa-t" type="number" inputmode="numeric" min="1" max="20" value="${R.tampons}"></label>
+        <label class="champ">Bonus pour le filleul (à sa 1re visite, 0 = aucun)<input id="pa-b" type="number" inputmode="numeric" min="0" max="20" value="${R.bonus}"></label>
+        <label class="champ">Plafond de parrainages récompensés, par parrain et par mois<input id="pa-p" type="number" inputmode="numeric" min="1" max="100" value="${R.plafond}"></label>
+        <button class="btn-noir moyen" id="pa-ok">Enregistrer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      $("#pa-ok", f).onclick = async () => {
+        try { await appel("kiffyReglages", { pid: P.id, champs: { parrainTampons: parseInt($("#pa-t", f).value, 10), parrainBonus: parseInt($("#pa-b", f).value, 10), parrainPlafond: parseInt($("#pa-p", f).value, 10) } }); f.remove(); toast("Enregistré"); } catch (e) { erreur(e); }
+      };
+    };
+    if (rafraichi && parrainages !== null) return;
+    try { const r = await appel("kiffyParrainage", { action: "liste", pid: P.id }); if (parrainagesPid !== P.id) return; parrainages = r.parrainages || []; }
+    catch (e) { console.warn("parrainages", e); if (parrainages === null) parrainages = []; }
+    if (/^#\/parrainage/.test(location.hash)) ecranParrainage(true);
   }
 
   /* ================= ÉQUIPE ================= */

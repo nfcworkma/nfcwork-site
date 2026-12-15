@@ -62,6 +62,19 @@
   let APPLE = false;
   if (WALLET && IOS) fetch(WALLET + "/apple/etat").then(r => r.json()).then(j => { if (j && j.pret) { APPLE = true; if (carte && prog && app.querySelector(".qrbox") && !app.querySelector(".awallet")) rendreCarte(); } }).catch(() => {});
   const walletSync = cid => { if (WALLET && cid) fetch(WALLET + "/google/sync?c=" + encodeURIComponent(cid), { mode: "no-cors", keepalive: true }).catch(() => {}); };
+  // 🤝 parrainage : Cloud Function kiffyParrainage (déclarer un filleul, retenir le téléphone du parrain)
+  const FN = "https://europe-west1-nfcwork-espace.cloudfunctions.net/kiffyParrainage";
+  const parrainFn = (data, attente) => Promise.race([
+    fetch(FN, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data }), keepalive: true })
+      .then(r => r.ok ? r.json() : null).then(j => j && j.result).catch(() => null),
+    new Promise(ok => setTimeout(() => ok(null), attente || 6000))]);
+  // identifiant de ce navigateur (au hasard, gardé sur le téléphone) : un téléphone ne peut pas se parrainer lui-même
+  const appareil = () => { let a = lsGet("nfcwork-appareil"); if (!/^[A-Za-z0-9_-]{12,64}$/.test(a)) { a = rid(24); lsSet("nfcwork-appareil", a); } return a; };
+  const REF = (v => /^[A-Z2-9]{6}$/.test(v) ? v : "")(String(qs.get("ref") || "").toUpperCase());
+  const parrainOn = p => p && p.parrainActif === true;
+  const nbP = (p, v, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : def; };
+  const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
+  const lienParrain = (p, code) => SITE + (p.court ? "/f/" + encodeURIComponent(p.court) + "?ref=" : "/f/?p=" + encodeURIComponent(p.id) + "&ref=") + code;
   const moisCle = d => String((d || new Date()).getUTCFullYear() * 100 + (d || new Date()).getUTCMonth() + 1);
 
   /* ---------- habillage ---------- */
@@ -156,6 +169,7 @@
         <div class="reward">🎁 <b>${esc(p.recompense)}</b> · ${pret ? "prête !" : `encore ${reste} ${unite(p)}`}${c.recompenses ? ` · déjà ${c.recompenses} gagnée${c.recompenses > 1 ? "s" : ""}` : ""}</div>
       </section>
       ${p.lienAvis && !c.avisOk ? `<a class="avisbtn" href="${esc(p.lienAvis)}" target="_blank" rel="noopener">⭐ Laissez-nous un avis Google : <b>+1 point offert</b><small>Ensuite, montrez votre carte à la caisse.</small></a>` : ""}
+      ${parrainBloc()}
       ${p.modeClient === "caisse" ? `<div class="msg info">📱 À chaque visite : scannez le QR affiché sur le téléphone de la caisse, le point s’ajoute tout seul.</div>` : ""}
       <div class="qrbox">${window.QRGEN.svg(SITE + "/f/?c=" + c.id, { marge: 1 })}<small>${p.modeClient === "caisse" ? "Code de votre carte (pour la récompense)" : "Montrez ce code à la caisse"}</small></div>
       <p class="tip">${esc(regle(p))}${p.guide ? "<br>" + p.guide.split(/\n+/).filter(Boolean).map(esc).join(" · ") : ""}</p>
@@ -164,6 +178,23 @@
       ${pied}`;
     tenterAutoWallet();
   }
+  // 🤝 « Parrainez un ami » : seulement si le commerce l'a activé et que la carte a son code
+  function parrainBloc() {
+    const p = prog, c = carte;
+    if (!parrainOn(p) || !/^[A-Z2-9]{6}$/.test(c.codeParrain || "")) return "";
+    const lien = lienParrain(p, c.codeParrain), n = nbP(p, p.parrainTampons, 1), b = nbP(p, p.parrainBonus, 0);
+    const wa = `Je te conseille ${p.nom || "ce commerce"} 😉 Crée ta carte fidélité gratuite avec mon lien${b > 0 ? ` (${nbTampons(p, b)} offert${b > 1 ? "s" : ""} à ta 1re visite)` : ""} : ${lien}`;
+    if (!lsGet("nfcwork-fid-ap-" + c.id)) { lsSet("nfcwork-fid-ap-" + c.id, "1"); parrainFn({ action: "appareil", cid: c.id, appareil: appareil() }); }
+    return `<section class="paper parrain" aria-label="Parrainage"><h2>🤝 Parrainez un ami</h2>
+      <p>Votre ami crée sa carte avec votre lien : vous gagnez <b style="color:var(--fg)">${esc(nbTampons(p, n))}</b> dès sa 1re visite.</p>
+      <code>${esc(lien)}</code>
+      <a class="btn wa" href="https://wa.me/?text=${encodeURIComponent(wa)}" target="_blank" rel="noopener">Partager sur WhatsApp</a>
+      <button class="btn" type="button" data-copier="${esc(lien)}">Copier le lien</button></section>`;
+  }
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("[data-copier]"); if (!b) return;
+    try { await navigator.clipboard.writeText(b.dataset.copier); b.textContent = "✓ Lien copié"; } catch (x) { prompt("Copiez le lien :", b.dataset.copier); }
+  });
   // 📲 le bouton Wallet officiel, tout en haut : Apple sur iPhone, Google sur Android
   function badgeWallet(c) {
     if (!WALLET) return "";
@@ -209,11 +240,11 @@
       if (document.hidden) return;
       try {
         const n = await lire("fidCartes/" + carte.id); if (!n) return;
-        const avant = carte.points || 0, voteAvant = carte.voteDispo; carte = n;
+        const avant = carte.points || 0, voteAvant = carte.voteDispo, codeAvant = carte.codeParrain; carte = n;
         if ((n.points || 0) !== avant) walletSync(carte.id);
         if ((n.points || 0) > avant) rendreCarte(["ok", `✓ +${n.points - avant} ${n.points - avant > 1 ? unite(prog) : "point"} ajouté${n.points - avant > 1 ? "s" : ""}`], true);
         else if ((n.points || 0) < avant) rendreCarte(["ok", "🎁 Récompense utilisée. Merci et à bientôt !"]);
-        else if (n.voteDispo !== voteAvant) rendreCarte();
+        else if (n.voteDispo !== voteAvant || n.codeParrain !== codeAvant) rendreCarte();
       } catch (e) {}
     }, 8000);
   }
@@ -284,7 +315,9 @@
         await ouvrirCarte(deja); return;
       }
     }
+    const bonusI = nbP(prog, prog.parrainBonus, 0), invite = REF && parrainOn(prog);
     app.innerHTML = `${brand(prog)}
+      ${invite ? `<div class="invite">🤝 Un ami vous invite chez <b>${esc(prog.nom)}</b>.${bonusI > 0 ? ` Votre 1re visite vous rapporte <b>${esc(nbTampons(prog, bonusI))} en plus</b>.` : ""}</div>` : ""}
       <div class="paper"><h2>Votre carte fidélité</h2><p>${esc(regle(prog))}. C’est gratuit, sans application.</p>
       ${prog.guide ? `<ol style="color:var(--muted);margin:0 0 16px;padding-inline-start:20px;line-height:1.6">${prog.guide.split(/\n+/).filter(Boolean).map(l => `<li>${esc(l)}</li>`).join("")}</ol>` : ""}
       <form id="jf"><label>Prénom<input id="jn" required maxlength="60" autocomplete="given-name"></label>
@@ -323,8 +356,11 @@
         lsSet("nfcwork-fid-" + pid, cid);
         let sc = null; try { sc = JSON.parse(sessionStorage.getItem(SCAN) || "null"); } catch (e) {}
         if (sc && sc.pid === pid && Date.now() - sc.t < 10 * 60000) { await pointCaisse(cid, sc.w, sc.j); return; }
+        // 🤝 venu par un lien de parrainage : on le déclare (« en attente » jusqu'à sa 1re visite, aucun point maintenant)
+        let parr = null;
+        if (invite) parr = await parrainFn({ action: "filleul", cid, ref: REF, appareil: appareil() });
         autoWallet = cid;
-        await ouvrirCarte(cid, ["ok", "✓ Carte créée ! Ajoutez-la à votre Wallet 👇"]);
+        await ouvrirCarte(cid, ["ok", "✓ Carte créée ! Ajoutez-la à votre Wallet 👇" + (parr && parr.ok && parr.bonus > 0 ? `<br>🎁 ${esc(nbTampons(prog, parr.bonus))} en plus à votre 1re visite.` : "")]);
       } catch (x) {
         // créée entre-temps (double clic, deux onglets) → on l'ouvre
         if (cid && x && x.status === 409) { const ex = await lire("fidCartes/" + cid).catch(() => null); if (ex) { lsSet("nfcwork-fid-" + pid, cid); await ouvrirCarte(cid); return; } }

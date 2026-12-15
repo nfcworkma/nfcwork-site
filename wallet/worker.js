@@ -152,6 +152,16 @@ const idObjet = (env, c) => `${env.ISSUER_ID}.c-${propre(c.id)}`;
 // empreinte du logo : quand il change, l'adresse change → Google recharge l'image
 const vLogo = p => { const t = String(p.logoPng || p.logoData || p.logo || ""); let h = 5381; for (let i = 0; i < t.length; i += 7) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
 const vStrip = (c, p) => { const t = [c.points || 0, p.objectif, p.type, couleur(p), vLogo(p), p.fondMetier, p.metier, p.maj, "v7"].join("|"); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+// 🤝 parrainage (si le commerce l'a activé et que la carte a son code) : lien /f/ habituel du commerce + ?ref=CODE
+const amp = t => String(t).replace(/&/g, "&amp;");
+const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
+function parrain(c, p) {
+  if (p.parrainActif !== true || !/^[A-Z2-9]{6}$/.test(String(c.codeParrain || ""))) return null;
+  const n = Math.min(20, Math.max(1, parseInt(p.parrainTampons, 10) || 1)), b = Math.min(20, Math.max(0, parseInt(p.parrainBonus, 10) || 0));
+  const lien = SITE + (p.court ? "/f/" + encodeURIComponent(p.court) + "?ref=" : "/f/?p=" + encodeURIComponent(p.id) + "&ref=") + c.codeParrain;
+  const wa = `Je te conseille ${p.nom || "ce commerce"} 😉 Crée ta carte fidélité gratuite avec mon lien${b ? ` (${nbTampons(p, b)} offert${b > 1 ? "s" : ""} à ta 1re visite)` : ""} : ${lien}`;
+  return { lien, texte: `Invitez un ami avec votre lien : vous gagnez ${nbTampons(p, n)} dès sa 1re visite.`, wa: "https://wa.me/?text=" + encodeURIComponent(wa) };
+}
 function classe(env, p, base) {
   return {
     id: idClasse(env, p),
@@ -164,7 +174,7 @@ function classe(env, p, base) {
   };
 }
 function objet(env, c, p) {
-  const obj = Math.max(1, p.objectif || 10), pts = c.points || 0, u = unite(p);
+  const obj = Math.max(1, p.objectif || 10), pts = c.points || 0, u = unite(p), pa = parrain(c, p);
   return {
     id: idObjet(env, c), classId: idClasse(env, p), state: "ACTIVE",
     accountId: (c.tel || c.id).replace(/\s/g, "").slice(-12), accountName: String(c.nom || "Client").slice(0, 60),
@@ -174,8 +184,10 @@ function objet(env, c, p) {
     hexBackgroundColor: couleur(p),
     // la même bande de tampons que sur Apple Wallet (adresse versionnée : Google recharge l'image quand la carte change)
     heroImage: { sourceUri: { uri: `${ICI}/strip/${propre(c.id)}?v=${vStrip(c, p)}` }, contentDescription: { defaultValue: { language: "fr-FR", value: `${Math.min(pts, obj)} / ${obj} ${u}` } } },
-    textModulesData: [{ id: "recompense", header: "Récompense", body: `${obj} ${u} = ${p.recompense || "une récompense"}` }],
-    linksModuleData: { uris: [{ id: "carte", uri: SITE + "/f/?c=" + c.id, description: "Ouvrir ma carte" }] }
+    textModulesData: [{ id: "recompense", header: "Récompense", body: `${obj} ${u} = ${p.recompense || "une récompense"}` },
+      ...(pa ? [{ id: "parrain", header: "Parrainez un ami", body: `${pa.texte}\n${pa.lien}` }] : [])],
+    linksModuleData: { uris: [{ id: "carte", uri: SITE + "/f/?c=" + c.id, description: "Ouvrir ma carte" },
+      ...(pa ? [{ id: "parrain", uri: pa.lien, description: "Parrainez un ami" }, { id: "parrain-wa", uri: pa.wa, description: "Partager sur WhatsApp" }] : [])] }
   };
 }
 async function preparer(env, c, p, base) {
@@ -201,7 +213,7 @@ async function save(url, env) {
 async function sync(cid, env) {
   const { c, p } = await carteEtProg(cid);
   const o = objet(env, c, p);
-  const r = await wo(env, "PATCH", "loyaltyObject/" + encodeURIComponent(o.id), { loyaltyPoints: o.loyaltyPoints, secondaryLoyaltyPoints: o.secondaryLoyaltyPoints, accountName: o.accountName, textModulesData: o.textModulesData, hexBackgroundColor: o.hexBackgroundColor, heroImage: o.heroImage });
+  const r = await wo(env, "PATCH", "loyaltyObject/" + encodeURIComponent(o.id), { loyaltyPoints: o.loyaltyPoints, secondaryLoyaltyPoints: o.secondaryLoyaltyPoints, accountName: o.accountName, textModulesData: o.textModulesData, linksModuleData: o.linksModuleData, hexBackgroundColor: o.hexBackgroundColor, heroImage: o.heroImage });
   return { ok: r.status < 300, dansWallet: r.status !== 404 };
 }
 
@@ -651,7 +663,7 @@ async function jetonApple(env, serie) {
 }
 function passJson(env, c, p) {
   const obj = Math.max(1, p.objectif || 10), pts = c.points || 0, u = unite(p), fond = rgb(couleur(p)), txt = clair(fond) ? [20, 20, 20] : [255, 255, 255];
-  const lien = SITE + "/f/?c=" + c.id;
+  const lien = SITE + "/f/?c=" + c.id, pa = parrain(c, p);
   return {
     formatVersion: 1, passTypeIdentifier: env.APPLE_PASS_TYPE, teamIdentifier: env.APPLE_TEAM_ID,
     serialNumber: "c-" + propre(c.id), organizationName: String(p.nom || "Commerce").slice(0, 60),
@@ -671,6 +683,8 @@ function passJson(env, c, p) {
         ...(c.msgWallet && c.msgWallet.texte && Date.now() - (c.msgWallet.date || 0) < 14 * 86400e3 ? [{ key: "perso", label: "✉️ Pour vous", value: String(c.msgWallet.texte).slice(0, 320), changeMessage: "%@" }] : []),
         ...(p.annonce && p.annonce.texte ? [{ key: "annonce", label: "📣 " + String(p.nom || "Message").slice(0, 40), value: String(p.annonce.texte).slice(0, 160), changeMessage: "%@" }] : []),
         { key: "regle", label: "Récompense", value: `${obj} ${u} = ${p.recompense || "une récompense"}` },
+        ...(pa ? [{ key: "parrain", label: "🤝 Parrainez un ami", value: `${pa.texte}\n${pa.lien}`, attributedValue: `${pa.texte}\n<a href="${amp(pa.lien)}">${amp(pa.lien.replace(/^https:\/\//, ""))}</a>` },
+          { key: "parrain-wa", label: "Partager sur WhatsApp", value: pa.wa, attributedValue: `<a href="${pa.wa}">Envoyer mon lien à un ami</a>` }] : []),
         { key: "carte", label: "Ma carte", value: lien, attributedValue: `<a href="${lien}">Ouvrir ma carte</a>` },
         { key: "nfcwork", label: "Carte fidélité digitale", value: "NFC WORK — nfcwork.ma" }
       ]

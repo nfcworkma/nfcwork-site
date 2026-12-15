@@ -114,7 +114,7 @@ async function pousser(regs) {
 exports.appleCarte = onDocumentWritten({ document: "fidCartes/{cid}", region: REGION, secrets: [APPLE_CERT, APPLE_KEY] }, async ev => {
   const a = ev.data.before.exists ? ev.data.before.data() : null, n = ev.data.after.exists ? ev.data.after.data() : null;
   if (!a || !n) return;
-  const cle = x => JSON.stringify([x.points || 0, x.nom || "", x.recompenses || 0, x.msgWallet || null]);
+  const cle = x => JSON.stringify([x.points || 0, x.nom || "", x.recompenses || 0, x.msgWallet || null, x.codeParrain || ""]);
   if (cle(a) === cle(n)) return;
   const s = await db.collection("appleRegs").where("cid", "==", ev.params.cid).get();
   await pousser(s.docs);
@@ -302,7 +302,8 @@ exports.kiffyAcces = onCall({ region: REGION, maxInstances: 3 }, async req => {
 });
 
 // réglages que le gérant peut changer lui-même : récompense, objectif, anniversaire. Tout le design de la carte est réservé à NFC WORK.
-const KIFFY_GERANT = ["recompense", "objectif", "cadeauAnniv", "annivMessage", "annivAuto"];
+const KIFFY_GERANT = ["recompense", "objectif", "cadeauAnniv", "annivMessage", "annivAuto", "parrainActif", "parrainTampons", "parrainBonus", "parrainPlafond"];
+const PARRAIN_LIMITES = require("./parrainage").LIMITES;
 const KIFFY_METIERS = /^(unie|barber|beaute|cafe|snack|resto|pizzeria|patisserie|glacier|vetement|pressing|hammam|sport|pharmacie|epicerie|telephone|gaming|billard|terrain|location|lavage|garage|autre)?$/;
 exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req => {
   const { pid, champs } = req.data || {};
@@ -316,6 +317,13 @@ exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req =>
   if ("couleur" in c) { if (!/^#[0-9a-fA-F]{6}$/.test(String(c.couleur))) throw new HttpsError("invalid-argument", "Couleur invalide."); maj.couleur = String(c.couleur).toLowerCase(); }
   if ("annivAuto" in c) maj.annivAuto = c.annivAuto === true;
   if ("fondMetier" in c) { if (!KIFFY_METIERS.test(String(c.fondMetier || ""))) throw new HttpsError("invalid-argument", "Photo inconnue."); maj.fondMetier = String(c.fondMetier || ""); }
+  // 🤝 parrainage (désactivé par défaut) : interrupteur + nombres bornés
+  if ("parrainActif" in c) maj.parrainActif = c.parrainActif === true;
+  for (const [k, [min, max]] of Object.entries(PARRAIN_LIMITES)) if (k in c) {
+    const n = parseInt(c[k], 10);
+    if (!(n >= min && n <= max)) throw new HttpsError("invalid-argument", `Parrainage : valeur entre ${min} et ${max}.`);
+    maj[k] = n;
+  }
   if ("lienAvis" in c) maj.lienAvis = /^https:\/\/\S{8,300}$/.test(String(c.lienAvis || "").trim()) ? String(c.lienAvis).trim() : "";
   if (!Object.keys(maj).length) throw new HttpsError("invalid-argument", "Rien à enregistrer.");
   maj.maj = FieldValue.serverTimestamp();
@@ -542,4 +550,57 @@ exports.avisFiches = onCall({ region: REGION, maxInstances: 3 }, async req => {
     note: note >= 1 && note <= 5 ? note : null, nbAvis: nb >= 0 ? nb : 0, maps, lienAvis: "https://search.google.com/local/writereview?placeid=" + pid,
     maj: FieldValue.serverTimestamp(), par: mailDe(req.auth) }, { merge: true });
   return { ok: true };
+});
+
+/* ---------- 9) 🤝 Kiffy : parrainage (logique dans parrainage.js) ---------- */
+const parrainage = require("./parrainage")({ db, FieldValue, Timestamp, mois: kiffyMois, aleatoire: n => crypto.randomBytes(n) });
+const syncGoogle = cid => fetch(WORKER.value() + "/google/sync?c=" + encodeURIComponent(cid)).then(r => r.ok).catch(() => false);
+// une carte change : code de parrainage à la création, parrainage validé au 1er tampon du filleul
+exports.kiffyParrainCarte = onDocumentWritten({ document: "fidCartes/{cid}", region: REGION, maxInstances: 20 }, async ev => {
+  const a = ev.data.before.exists ? ev.data.before.data() : null, n = ev.data.after.exists ? ev.data.after.data() : null, cid = ev.params.cid;
+  if (!a && n) {
+    const p = await programme(n.pid);
+    if (p && parrainage.reglesParrain(p).actif && !n.codeParrain) {
+      const r = await parrainage.attribuerCode(cid).catch(e => console.log("code parrain", cid, e.message));
+      if (r && r.nouveau) await syncGoogle(cid);   // carte déjà ajoutée à Google Wallet entre-temps
+    }
+    return;
+  }
+  if (a && !n) {   // filleul supprimé avant son 1er tampon
+    if (a.parrainage === "en_attente") await db.doc("fidParrainages/" + cid).update({ statut: "annule", motif: "carte supprimée", valideLe: Timestamp.now() }).catch(() => {});
+    return;
+  }
+  if (!parrainage.premierTampon(a, n)) return;
+  const r = await parrainage.valider(cid);
+  if (!r) return;
+  // Apple : appleCarte pousse la nouvelle carte (les points ont changé) ; Google : on relit la carte dans le Worker
+  await Promise.all([r.parrainCid && syncGoogle(r.parrainCid), r.bonus && syncGoogle(cid)].filter(Boolean));
+  await journal({ role: "systeme", action: "parrainage", pid: r.pid || "", commerce: r.commerce || "",
+    detail: r.statut === "annule" ? `${r.filleulNom || "Filleul"} : parrainage annulé (désactivé)` : `${r.parrainNom} → ${r.filleulNom} · ${r.tampons ? "+" + r.tampons + " au parrain" : r.plafond ? "plafond du mois atteint" : "parrain introuvable"}${r.bonus ? " · +" + r.bonus + " de bienvenue" : ""}` });
+});
+// réglages du parrainage modifiés → codes pour toutes les cartes, puis mise à jour des cartes Wallet (champ « Parrainez un ami »)
+exports.kiffyParrainProgramme = onDocumentWritten({ document: "fidProgrammes/{pid}", region: REGION, secrets: [APPLE_CERT, APPLE_KEY], timeoutSeconds: 540, maxInstances: 3 }, async ev => {
+  const a = ev.data.before.exists ? ev.data.before.data() : null, n = ev.data.after.exists ? ev.data.after.data() : null;
+  if (!a || !n) return;
+  const cle = x => { const R = parrainage.reglesParrain(x); return JSON.stringify(R.actif ? [R.tampons, R.bonus] : false); };
+  if (cle(a) === cle(n)) return;
+  const pid = ev.params.pid;
+  if (parrainage.reglesParrain(n).actif) console.log("parrainage", pid, await parrainage.codesCommerce(pid));
+  const ids = (await db.collection("fidCartes").where("pid", "==", pid).select().get()).docs.map(d => d.id), regs = [];
+  for (let i = 0; i < ids.length; i += 30) regs.push(...(await db.collection("appleRegs").where("cid", "in", ids.slice(i, i + 30)).get()).docs);
+  const iphones = await pousser(regs);
+  let google = 0;
+  for (let i = 0; i < ids.length; i += 8) google += (await Promise.all(ids.slice(i, i + 8).map(syncGoogle))).filter(Boolean).length;
+  console.log("parrainage", pid, "→", iphones, "iPhone(s),", google, "carte(s) Google");
+});
+// /f/ (sans compte) : déclarer un filleul, retenir le téléphone du parrain ; Kiffy (gérant ou admin) : la liste
+exports.kiffyParrainage = onCall({ region: REGION, maxInstances: 10 }, async req => {
+  const d = req.data || {}, cid = nettoyer(d.cid);
+  if (d.action === "filleul") return parrainage.declarer({ cid, ref: d.ref, appareil: d.appareil });
+  if (d.action === "appareil") return parrainage.noterAppareil(cid, d.appareil);
+  if (d.action === "liste") {
+    const { ref } = await kiffyCommerce(req.auth, d.pid);
+    return { parrainages: await parrainage.liste(ref.id) };
+  }
+  throw new HttpsError("invalid-argument", "Action inconnue.");
 });
