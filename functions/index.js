@@ -475,3 +475,59 @@ exports.kiffyPushSoir = onSchedule({ schedule: "0 20 * * *", timeZone: "Africa/C
     }
   }
 });
+
+/* ---------- 8) ⭐ plaques « Avis Google » : trouver le Place ID d'un commerce (espace/avis.html, admin seulement) ---------- */
+// Clé Places API (New), restreinte à cette API : firebase functions:secrets:set PLACES_API_KEY (jamais dans le navigateur)
+const PLACES_KEY = defineSecret("PLACES_API_KEY");
+const estAdminVerifie = auth => !!auth && auth.token.email_verified === true && mailDe(auth) === ADMIN;
+const placeIdOk = id => /^[A-Za-z0-9_-]{10,300}$/.test(String(id || ""));
+// Kénitra d'abord (≈ 30 km), sinon tout le Maroc : simple préférence, Google peut répondre ailleurs
+const ZONES = {
+  kenitra: { circle: { center: { latitude: 34.261, longitude: -6.5802 }, radius: 30000 } },
+  maroc: { rectangle: { low: { latitude: 21.3, longitude: -17.1 }, high: { latitude: 35.95, longitude: -0.99 } } },
+};
+exports.avisChercher = onCall({ region: REGION, secrets: [PLACES_KEY], maxInstances: 3 }, async req => {
+  if (!estAdminVerifie(req.auth)) throw new HttpsError("permission-denied", "Réservé à NFC WORK.");
+  const q = String((req.data || {}).q || "").trim().slice(0, 120), zone = ZONES[(req.data || {}).zone] ? req.data.zone : "kenitra";
+  if (q.length < 2) throw new HttpsError("invalid-argument", "Tapez le nom du commerce et la ville.");
+  const r = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Goog-Api-Key": PLACES_KEY.value(),
+      "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.googleMapsUri" },
+    body: JSON.stringify({ textQuery: q, languageCode: "fr", regionCode: "MA", pageSize: 10, locationBias: ZONES[zone] }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const m = String((j.error && j.error.message) || ""), st = String((j.error && j.error.status) || r.status);
+    console.log("avisChercher", r.status, st, m.slice(0, 200));   // jamais la clé
+    if (/not been used|disabled|SERVICE_DISABLED/i.test(m + st)) throw new HttpsError("failed-precondition", "« Places API (New) » n’est pas activée dans Google Cloud.");
+    if (/api key|API_KEY/i.test(m)) throw new HttpsError("failed-precondition", "Clé Places invalide ou mal restreinte.");
+    if (/billing/i.test(m)) throw new HttpsError("failed-precondition", "La facturation Google Cloud n’est pas active pour cette clé.");
+    if (r.status === 429) throw new HttpsError("resource-exhausted", "Trop de recherches : réessayez dans une minute.");
+    throw new HttpsError("internal", "Google n’a pas répondu (" + r.status + ").");
+  }
+  return { places: (j.places || []).map(p => ({ id: p.id, nom: (p.displayName && p.displayName.text) || "", adresse: p.formattedAddress || "",
+    note: typeof p.rating === "number" ? p.rating : null, nbAvis: p.userRatingCount || 0, maps: p.googleMapsUri || "" })) };
+});
+// commerces enregistrés (collection avisGoogle, sans règle client : seulement par cette fonction)
+exports.avisFiches = onCall({ region: REGION, maxInstances: 3 }, async req => {
+  if (!estAdminVerifie(req.auth)) throw new HttpsError("permission-denied", "Réservé à NFC WORK.");
+  const { action, fiche, id } = req.data || {};
+  if (action === "liste") {
+    const s = await db.collection("avisGoogle").orderBy("maj", "desc").limit(500).get();
+    return { fiches: s.docs.map(d => { const x = d.data(); return { ...x, maj: x.maj ? x.maj.toMillis() : 0 }; }) };
+  }
+  if (action === "supprimer") {
+    if (!placeIdOk(id)) throw new HttpsError("invalid-argument", "Place ID invalide.");
+    await db.doc("avisGoogle/" + id).delete();
+    return { ok: true };
+  }
+  if (action !== "enregistrer" || !fiche || !placeIdOk(fiche.placeId)) throw new HttpsError("invalid-argument", "Place ID invalide.");
+  const txt = (v, n) => String(v || "").trim().slice(0, n), pid = fiche.placeId;
+  const maps = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\S{0,400}$/.test(txt(fiche.maps, 500)) ? txt(fiche.maps, 500) : "https://www.google.com/maps/place/?q=place_id:" + pid;
+  const note = Number(fiche.note), nb = parseInt(fiche.nbAvis, 10);
+  await db.doc("avisGoogle/" + pid).set({ placeId: pid, nom: txt(fiche.nom, 120), adresse: txt(fiche.adresse, 240), remarque: txt(fiche.remarque, 200),
+    note: note >= 1 && note <= 5 ? note : null, nbAvis: nb >= 0 ? nb : 0, maps, lienAvis: "https://search.google.com/local/writereview?placeid=" + pid,
+    maj: FieldValue.serverTimestamp(), par: mailDe(req.auth) }, { merge: true });
+  return { ok: true };
+});

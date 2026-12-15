@@ -148,11 +148,14 @@
       if (!D) { if (location.hash.startsWith("#new")) history.replaceState(null, "", "#"); renderListe(); return; }
       if (D.vide) D = null;
     }
-    const nom = prompt(q, D ? D.nom : "");
+    // venu de avis.html : #new=avis&placeid=…&nom=…
+    const pre = new URLSearchParams(location.hash.slice(1)), preId = type === "avis" ? String(pre.get("placeid") || "").replace(/[^\w-]/g, "") : "";
+    const nom = prompt(q, D ? D.nom : (pre.get("nom") || ""));
     if (!nom || !nom.trim()) { if (location.hash.startsWith("#new")) location.hash = ""; return; }
     P = base(type, nom); saved = "";
     history.replaceState(null, "", "#e=" + P.slug);
     if (D) await preRemplir(D);
+    if (preId) P.lienGoogle = "https://search.google.com/local/writereview?placeid=" + preId;
     renderEdit();
     if (D) toast("✨ Rempli avec : " + D.trouve.join(", ") + ". Complétez ce qui manque puis Enregistrer.", true);
   }
@@ -424,7 +427,7 @@ Skill Play | billard | 0602545454`;
         ${champ("lienGoogle", "Lien Google pour laisser un avis", 'inputmode="url" maxlength="400" autocapitalize="off" placeholder="https://g.page/r/…/review"')}
         <div class="notice" style="font-size:13px;display:grid;gap:8px">
           <b>🔎 Pas de lien ? Avec le Place ID, c’est automatique :</b>
-          <span>1️⃣ Touchez <a href="https://developers.google.com/maps/documentation/places/web-service/place-id#find-id" target="_blank" rel="noopener"><b>Trouver le Place ID</b></a> → tapez le nom du commerce + la ville → choisissez-le → copiez le code qui commence par <b>ChIJ…</b></span>
+          <span>1️⃣ Touchez <a href="avis.html" target="_blank" rel="noopener"><b>Trouver le Place ID</b></a> → tapez le nom du commerce + la ville → choisissez-le → copiez le <b>Place ID</b> (souvent <b>ChIJ…</b>)</span>
           <span>2️⃣ Collez-le ici 👇 : le lien qui ouvre directement les ⭐ étoiles se crée tout seul.</span>
           <input data-placeid placeholder="ChIJ…" autocapitalize="off" spellcheck="false" style="width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:16px">
           <small class="muted">Ou : Google Business du commerce → <b>Demander des avis</b> → copier le lien (g.page/r/…/review).</small></div>
