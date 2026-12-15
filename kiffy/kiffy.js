@@ -544,7 +544,9 @@
     <a href="#/scanner" class="centre" aria-label="Scanner"><span>${S.scan(28)}</span></a>
     <a href="#/message" class="${actif === "message" ? "on" : ""}">${S.bulle(22, actif === "message" ? "#0A0A0A" : "#8A938E")}Messages</a>
     <a href="#/reglages" class="${actif === "reglages" ? "on" : ""}">${S.reglage(actif === "reglages" ? "#0A0A0A" : "#8A938E")}Réglages</a></nav>`;
-  const bandeauAdmin = () => vueAdmin ? `<div class="bandeau-admin"><span>Vue du gérant · ${esc(P.nom)}</span><button class="lien" id="quitte-vue" style="color:#16C172">Quitter</button></div>` : "";
+  // deux commerces au même nom (doublon) : on montre l'identifiant pour ne jamais régler le mauvais
+  const memeNom = p => (progsAdmin || []).some(x => x.id !== p.id && String(x.nom || "").trim().toLowerCase() === String(p.nom || "").trim().toLowerCase());
+  const bandeauAdmin = () => vueAdmin ? `<div class="bandeau-admin"><span>Vue du gérant · ${esc(P.nom)}${memeNom(P) ? ` (${esc(P.id)})` : ""}</span><button class="lien" id="quitte-vue" style="color:#16C172">Quitter</button></div>` : "";
   function brancherAdmin() { const q = $("#quitte-vue"); if (q) q.onclick = () => { const pid = vueAdmin; desabonner(); vueAdmin = ""; P = null; session = null; document.body.classList.remove("sombre"); aller("#/admin/c/" + encodeURIComponent(pid)); }; }
 
   /* ---------------- calculs ---------------- */
@@ -1023,6 +1025,7 @@
       <div class="page">
         <div class="carte" style="display:flex;flex-direction:column;gap:10px">
           <div class="kv"><b style="font-size:15px">Parrainage ${R.actif ? "activé" : "désactivé"}</b><button class="inter${R.actif ? " on" : ""}" id="pa-on" aria-label="Activer le parrainage"></button></div>
+          <div class="kv"><span class="muted">Cartes de ce commerce</span><b>${cartes.length}</b></div>
           <div class="muted" style="font-size:13px">Chaque client reçoit son lien dans sa carte Wallet. Quand un ami crée sa carte avec ce lien, le parrain gagne ses ${esc(P.type === "montant" ? "points" : "tampons")} à la <b>1re visite</b> de l’ami (validée par vous).</div></div>
         <div class="carte" style="display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;justify-content:space-between;align-items:center"><h3>Récompenses</h3><button class="lien" id="pa-mod">Modifier</button></div>
@@ -1192,7 +1195,7 @@
           <div class="g"><div><b>${nAct}</b><span>Actifs</span></div><div><b>${nEss}</b><span>En essai</span></div>${PRIX ? `<div class="rouge"><b>${nImp}</b><span>Impayés</span></div>` : `<div><b>${progsAdmin.filter(p => p.actif === false).length}</b><span>En pause</span></div>`}</div></div>
         <label class="recherche">${S.loupe}<input id="aq" placeholder="Nom, ville ou e-mail" value="${esc(rechercheAdmin)}" autocomplete="off"></label>
         <div class="puces">${[["tous", "Tous"], ["actif", "Actifs"], ["essai", "Essai"], ["impaye", "Impayés"], ["pause", "En pause"], ["archive", "Archivés"]].map(([k, t]) => `<button class="puce${filtreAdmin === k ? " on" : ""}" data-fa="${k}">${t} · ${nb(k)}</button>`).join("")}</div>
-        <div class="carte liste">${L.length ? L.map(p => `<a class="ligne" href="#/admin/c/${esc(p.id)}"><span class="tuile" style="background:${esc(p.couleur || "#16C172")};color:${clair(p.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))} · ${(cartesAdmin[p.id] || { n: 0 }).n} clients${p.ville ? " · " + esc(p.ville) : ""}</span></span>${statut(p)}</a>`).join("") : `<div class="vide">Aucun commerce. Touchez + pour en créer un.</div>`}</div>
+        <div class="carte liste">${L.length ? L.map(p => `<a class="ligne" href="#/admin/c/${esc(p.id)}"><span class="tuile" style="background:${esc(p.couleur || "#16C172")};color:${clair(p.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))} · ${(cartesAdmin[p.id] || { n: 0 }).n} clients${p.ville ? " · " + esc(p.ville) : ""}${memeNom(p) ? ` · <b style="color:#9B1C1C">${esc(p.id)}</b>` : ""}</span></span>${memeNom(p) ? `<span class="tag rouge">Même nom</span>` : ""}${statut(p)}</a>`).join("") : `<div class="vide">Aucun commerce. Touchez + pour en créer un.</div>`}</div>
       </div>${navAdmin("accueil")}</div>`;
     brancherNavAdmin();
     $$("[data-fa]").forEach(b => (b.onclick = () => { filtreAdmin = b.dataset.fa; adminAccueil(); }));
