@@ -23,7 +23,7 @@
   const slug = t => String(t || "commerce").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "commerce";
   const etoiles = f => f.note ? `<span class="etoiles"><b>★ ${String(f.note).replace(".", ",")}</b><br>${f.nbAvis || 0} avis</span>` : `<span class="etoiles">pas encore<br>d’avis</span>`;
 
-  let fiches = [], resultats = null, filtre = "", zone = "kenitra", q = "";
+  let fiches = [], resultats = null, filtre = "", zone = "kenitra", q = "", restant = null;
 
   /* ---------- connexion (même compte admin que l'Espace) ---------- */
   auth.onAuthStateChanged(async u => {
@@ -90,9 +90,10 @@
     const r = $("#res"); if (!r) return;
     if (resultats === "...") { r.innerHTML = `<p class="muted" style="margin-top:14px">Recherche…</p>`; return; }
     if (!resultats) { r.innerHTML = ""; return; }
-    r.innerHTML = resultats.length
+    const reste = restant == null ? "" : `<p class="muted" style="margin:10px 0 0;font-size:13px">Recherches restantes aujourd’hui : <b>${restant}</b> / 100</p>`;
+    r.innerHTML = reste + (resultats.length
       ? `<div class="rlist">${resultats.map((f, i) => ligne(f, `data-r="${i}"`, true)).join("")}</div>`
-      : `<div class="empty paper" style="margin-top:14px"><h3>Aucun commerce trouvé</h3><p>Essayez avec la ville, une autre orthographe, ou « Tout le Maroc ».</p></div>`;
+      : `<div class="empty paper" style="margin-top:14px"><h3>Aucun commerce trouvé</h3><p>Essayez avec la ville, une autre orthographe, ou « Tout le Maroc ».</p></div>`);
   }
   function renderFiches() {
     const el = $("#fiches"); if (!el) return;
@@ -109,7 +110,7 @@
     const id = idColle(q);
     if (id) { resultats = null; renderResultats(); ouvrir(enregistree(id) || { placeId: id, nom: "", adresse: "" }); return; }
     const b = $("#fq button"); b.disabled = true; resultats = "..."; renderResultats();
-    try { resultats = ((await appel("avisChercher", { q, zone })).places || []).map(p => ({ placeId: p.id, nom: p.nom, adresse: p.adresse, note: p.note, nbAvis: p.nbAvis, maps: p.maps })); }
+    try { const rep = await appel("avisChercher", { q, zone }); restant = rep.restant; resultats = (rep.places || []).map(p => ({ placeId: p.id, nom: p.nom, adresse: p.adresse, note: p.note, nbAvis: p.nbAvis, maps: p.maps })); }
     catch (e) { console.error(e); resultats = null; toast(message(e, "recherche"), true); }
     b.disabled = false; renderResultats();
     if (resultats && resultats.length === 1) ouvrir(resultats[0]);

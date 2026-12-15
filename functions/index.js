@@ -486,10 +486,22 @@ const ZONES = {
   kenitra: { circle: { center: { latitude: 34.261, longitude: -6.5802 }, radius: 30000 } },
   maroc: { rectangle: { low: { latitude: 21.3, longitude: -17.1 }, high: { latitude: 35.95, longitude: -0.99 } } },
 };
-exports.avisChercher = onCall({ region: REGION, secrets: [PLACES_KEY], maxInstances: 3 }, async req => {
+// 🛑 plafond de recherches Google par jour (heure du Maroc), compteur dans avisCompteurs/<AAAA-MM-JJ> (fermé aux clients)
+const AVIS_MAX_JOUR = 100;
+async function compterRecherche() {
+  const jour = new Date().toLocaleDateString("fr-CA", { timeZone: "Africa/Casablanca" }), ref = db.doc("avisCompteurs/" + jour);
+  return db.runTransaction(async t => {
+    const n = ((await t.get(ref)).data() || {}).n || 0;
+    if (n >= AVIS_MAX_JOUR) throw new HttpsError("resource-exhausted", `Limite du jour atteinte (${AVIS_MAX_JOUR} recherches). Réessayez demain, ou collez un Place ID.`);
+    t.set(ref, { n: n + 1, maj: FieldValue.serverTimestamp() }, { merge: true });
+    return AVIS_MAX_JOUR - n - 1;
+  });
+}
+exports.avisChercher = onCall({ region: REGION, secrets: [PLACES_KEY], maxInstances: 3, invoker: "public" }, async req => {
   if (!estAdminVerifie(req.auth)) throw new HttpsError("permission-denied", "Réservé à NFC WORK.");
   const q = String((req.data || {}).q || "").trim().slice(0, 120), zone = ZONES[(req.data || {}).zone] ? req.data.zone : "kenitra";
   if (q.length < 2) throw new HttpsError("invalid-argument", "Tapez le nom du commerce et la ville.");
+  const restant = await compterRecherche();   // compté avant l'appel : même une recherche ratée compte
   const r = await fetch("https://places.googleapis.com/v1/places:searchText", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Goog-Api-Key": PLACES_KEY.value(),
@@ -506,7 +518,7 @@ exports.avisChercher = onCall({ region: REGION, secrets: [PLACES_KEY], maxInstan
     if (r.status === 429) throw new HttpsError("resource-exhausted", "Trop de recherches : réessayez dans une minute.");
     throw new HttpsError("internal", "Google n’a pas répondu (" + r.status + ").");
   }
-  return { places: (j.places || []).map(p => ({ id: p.id, nom: (p.displayName && p.displayName.text) || "", adresse: p.formattedAddress || "",
+  return { restant, places: (j.places || []).map(p => ({ id: p.id, nom: (p.displayName && p.displayName.text) || "", adresse: p.formattedAddress || "",
     note: typeof p.rating === "number" ? p.rating : null, nbAvis: p.userRatingCount || 0, maps: p.googleMapsUri || "" })) };
 });
 // commerces enregistrés (collection avisGoogle, sans règle client : seulement par cette fonction)
