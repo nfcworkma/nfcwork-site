@@ -71,7 +71,9 @@
   // identifiant de ce navigateur (au hasard, gardé sur le téléphone) : un téléphone ne peut pas se parrainer lui-même
   const appareil = () => { let a = lsGet("nfcwork-appareil"); if (!/^[A-Za-z0-9_-]{12,64}$/.test(a)) { a = rid(24); lsSet("nfcwork-appareil", a); } return a; };
   const REF = (v => /^[A-Z2-9]{6}$/.test(v) ? v : "")(String(qs.get("ref") || "").toUpperCase());
-  const parrainOn = p => p && p.parrainActif === true;
+  // permis : « Autorisé » / « Bloqué » par NFC WORK, sinon pack Pro (même règle que le serveur)
+  const packDe = p => { const k = p.kiffy || {}, ok = v => ["essentiel", "pro", "standard"].includes(v); return ok(p.pack) ? p.pack : ok(k.pack) ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
+  const parrainOn = p => !!p && p.parrainActif === true && (p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro");
   const nbP = (p, v, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : def; };
   const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
   // lien court : nfcwork.ma/f/<commerce>?ref=CODE (la page /f/<commerce>/ porte l'aperçu WhatsApp du commerce : logo + nom)

@@ -317,8 +317,11 @@ exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req =>
   if ("couleur" in c) { if (!/^#[0-9a-fA-F]{6}$/.test(String(c.couleur))) throw new HttpsError("invalid-argument", "Couleur invalide."); maj.couleur = String(c.couleur).toLowerCase(); }
   if ("annivAuto" in c) maj.annivAuto = c.annivAuto === true;
   if ("fondMetier" in c) { if (!KIFFY_METIERS.test(String(c.fondMetier || ""))) throw new HttpsError("invalid-argument", "Photo inconnue."); maj.fondMetier = String(c.fondMetier || ""); }
-  // 🤝 parrainage (désactivé par défaut) : interrupteur + nombres bornés
-  if ("parrainActif" in c) maj.parrainActif = c.parrainActif === true;
+  // 🤝 parrainage (désactivé par défaut) : interrupteur + nombres bornés ; l'activer demande le pack Pro (ou l'accord de NFC WORK)
+  if ("parrainActif" in c) {
+    if (c.parrainActif === true && !require("./parrainage").parrainPermis(p)) throw new HttpsError("permission-denied", "Disponible avec le pack Pro.");
+    maj.parrainActif = c.parrainActif === true;
+  }
   for (const [k, [min, max]] of Object.entries(PARRAIN_LIMITES)) if (k in c) {
     const n = parseInt(c[k], 10);
     if (!(n >= min && n <= max)) throw new HttpsError("invalid-argument", `Parrainage : valeur entre ${min} et ${max}.`);

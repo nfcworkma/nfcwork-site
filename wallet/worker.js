@@ -159,8 +159,11 @@ const amp = t => String(t).replace(/&/g, "&amp;");
 // le message que le client envoie (même texte sur la page /f/)
 const messageParrain = (p, lien) => `Je vous recommande ${String(p.nom || "ce commerce").trim()}. Voici votre carte de fidélité, à ajouter à votre Wallet en un instant :\n${lien}`;
 const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
+// permis : « Autorisé » / « Bloqué » par NFC WORK, sinon pack Pro (même règle que les Functions)
+const packDe = p => { const k = p.kiffy || {}, ok = v => ["essentiel", "pro", "standard"].includes(v); return ok(p.pack) ? p.pack : ok(k.pack) ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
+const parrainPermis = p => p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro";
 function parrain(c, p) {
-  if (p.parrainActif !== true || !/^[A-Z2-9]{6}$/.test(String(c.codeParrain || ""))) return null;
+  if (p.parrainActif !== true || !parrainPermis(p) || !/^[A-Z2-9]{6}$/.test(String(c.codeParrain || ""))) return null;
   const n = Math.min(20, Math.max(1, parseInt(p.parrainTampons, 10) || 1));
   // lien court : nfcwork.ma/f/<commerce>?ref=CODE (la page /f/<commerce>/ porte l'aperçu du commerce : logo + nom)
   const lien = SITE + "/f/" + encodeURIComponent(p.court || p.id) + "?ref=" + c.codeParrain;

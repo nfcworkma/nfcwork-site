@@ -20,6 +20,9 @@ const dec = v => !v ? null : "stringValue" in v ? v.stringValue : "booleanValue"
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // même empreinte du logo que le Worker : quand le logo change, l'adresse de l'image change (WhatsApp recharge l'aperçu)
 const vLogo = p => { const t = String(p.logoPng || p.logoData || p.logo || ""); let h = 5381; for (let i = 0; i < t.length; i += 7) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+// même règle que les Functions : « Autorisé » / « Bloqué » par NFC WORK, sinon pack Pro
+const packDe = p => { const k = p.kiffy || {}, ok = v => ["essentiel", "pro", "standard"].includes(v); return ok(p.pack) ? p.pack : ok(k.pack) ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
+const parrainPermis = p => p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro";
 const slugOk = s => /^[a-z0-9-]{2,60}$/.test(s);
 
 function page(p, slug) {
@@ -61,7 +64,7 @@ const r = await fetch(`${DOCS}:runQuery`, { method: "POST", headers: { "Content-
   body: JSON.stringify({ structuredQuery: { from: [{ collectionId: "fidProgrammes" }], where: { fieldFilter: { field: { fieldPath: "parrainActif" }, op: "EQUAL", value: { booleanValue: true } } }, limit: 1000 } }) });
 if (!r.ok) throw new Error("Firestore " + r.status);
 const progs = (await r.json()).filter(x => x.document).map(x => ({ id: x.document.name.split("/").pop(), ...Object.fromEntries(Object.entries(x.document.fields || {}).map(([k, v]) => [k, dec(v)])) }))
-  .filter(p => p.actif !== false && !p.arch);
+  .filter(p => p.actif !== false && !p.arch && parrainPermis(p));
 
 const voulues = new Map();
 for (const p of progs) {
