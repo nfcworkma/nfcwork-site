@@ -245,11 +245,15 @@ const mailDe = auth => String((auth && auth.token && auth.token.email) || "").to
 // même clé de mois que l'Espace et les règles Firestore (« 202611 »)
 const kiffyMois = () => { const d = new Date(); return String(d.getUTCFullYear() * 100 + d.getUTCMonth() + 1); };
 
-// +1 visite / cadeau offert / -1 point : seul chemin d'écriture de l'app Kiffy sur une carte
+// +1 visite (ou des points selon le montant) / cadeau offert / -1 point / annuler la dernière opération :
+// seul chemin d'écriture de l'app Kiffy sur une carte
+const POINTS = require("./points");
+const jourMaroc = t => new Date(t || Date.now()).toLocaleDateString("fr-CA", { timeZone: "Africa/Casablanca" });
+const moisDe = t => { const d = new Date(t); return String(d.getUTCFullYear() * 100 + d.getUTCMonth() + 1); };
 exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => {
   if (!req.auth) throw new HttpsError("unauthenticated", "Connectez-vous d’abord.");
-  const { cid, eid, action = "visite", montant } = req.data || {};
-  if (!["visite", "cadeau", "retirer"].includes(action)) throw new HttpsError("invalid-argument", "Action inconnue.");
+  const { cid, eid, action = "visite", montant, palier, op } = req.data || {};
+  if (!["visite", "cadeau", "retirer", "annuler"].includes(action)) throw new HttpsError("invalid-argument", "Action inconnue.");
   const cref = db.doc("fidCartes/" + nettoyer(cid)), c0 = await cref.get();
   if (!c0.exists) throw new HttpsError("not-found", "Carte introuvable.");
   const { ref: pref, p, estAdmin } = await kiffyCommerce(req.auth, c0.data().pid);
@@ -260,30 +264,71 @@ exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => 
     if (!e.exists || e.data().pid !== pref.id || e.data().actif === false) throw new HttpsError("invalid-argument", "Employé inconnu.");
     emp = { id: e.id, nom: String(e.data().nom || "").slice(0, 40) };
   }
-  const obj = Math.max(1, parseInt(p.objectif, 10) || 10), mois = kiffyMois();
+  const obj = Math.max(1, parseInt(p.objectif, 10) || 10), mois = kiffyMois(), PTS = POINTS.modePoints(p), jour = jourMaroc();
+  const qui = emp ? emp.nom : estAdmin ? "NFC WORK" : "Gérant";
   const r = await db.runTransaction(async t => {
-    const c = (await t.get(cref)).data(), maintenant = Date.now(), pts = c.points || 0;
+    const c = (await t.get(cref)).data(), maintenant = Date.now(), pts = c.points || 0, hist = Array.isArray(c.hist) ? c.hist : [];
     const derniere = c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0;
-    let n, maj;
-    if (action === "visite") {
+    let n, maj, extra = {}, empMaj = null;
+    if (action === "annuler") {   // seulement la dernière opération, pendant ANNULATION_MIN minutes
+      const h0 = hist[0];
+      if (!h0 || !op || h0.op !== op || h0.annule) throw new HttpsError("failed-precondition", "Rien à annuler : seule la dernière opération peut l’être.");
+      if (maintenant - h0.t > POINTS.ANNULATION_MIN * 60000) throw new HttpsError("deadline-exceeded", `Trop tard : une opération s’annule pendant ${POINTS.ANNULATION_MIN} minutes.`);
+      if (emp && h0.eid !== emp.id) throw new HttpsError("permission-denied", "Seul l’auteur de l’opération (ou le gérant) peut l’annuler.");
+      if (h0.a === "visite") {
+        if (pts < h0.n) throw new HttpsError("failed-precondition", "Ces points ont déjà été utilisés.");
+        n = -h0.n; maj = { points: FieldValue.increment(-h0.n), total: FieldValue.increment(-h0.n), ["vm." + moisDe(h0.t)]: FieldValue.increment(-h0.n) };
+        if (h0.m && c.mj && c.mj.d === jourMaroc(h0.t)) maj["mj.m"] = Math.max(0, Math.round(((c.mj.m || 0) - h0.m) * 100) / 100);
+        if (h0.eid) empMaj = { id: h0.eid, maj: { ["m." + moisDe(h0.t)]: FieldValue.increment(-1) } };
+      } else if (h0.a === "cadeau") {
+        n = -h0.n; maj = { points: FieldValue.increment(-h0.n), recompenses: FieldValue.increment(-1) };
+      } else throw new HttpsError("failed-precondition", "Cette opération ne peut pas être annulée.");
+      maj.hist = [{ ...h0, annule: true, annuleLe: maintenant, annulePar: qui }, ...hist.slice(1)].slice(0, 15);
+    } else if (action === "visite") {
       if (maintenant - derniere < 60000) throw new HttpsError("already-exists", "Déjà ajouté il y a moins d’une minute.");
-      n = p.type === "montant" ? Math.floor(Math.max(0, Number(montant) || 0) / Math.max(1, parseInt(p.dhParPoint, 10) || 10)) : 1;
-      if (n < 1 || n > 1000) throw new HttpsError("invalid-argument", "Montant trop petit pour un point.");
-      maj = { points: FieldValue.increment(n), total: FieldValue.increment(n), lastAt: Timestamp.now(), ["vm." + mois]: FieldValue.increment(n) };
+      maj = {};
+      if (PTS) {   // mode Points : montant contrôlé (minimum, plafond par commande et par jour), arrondi vers le bas
+        const m = Math.round((Number(montant) || 0) * 100) / 100;
+        const min = POINTS.reglage(p, "minMontant"), maxC = POINTS.reglage(p, "plafondCommande"), maxJ = POINTS.reglage(p, "plafondJour");
+        if (!(m > 0)) throw new HttpsError("invalid-argument", "Écrivez le montant de la commande.");
+        if (m < min) throw new HttpsError("invalid-argument", `Montant minimum : ${min} DH.`);
+        if (m > maxC) throw new HttpsError("invalid-argument", `Montant trop élevé : ${maxC} DH maximum par commande. Vérifiez la saisie.`);
+        const deja = c.mj && c.mj.d === jour ? c.mj.m || 0 : 0;
+        if (deja + m > maxJ) throw new HttpsError("resource-exhausted", `Plafond du jour atteint pour ce client (${maxJ} DH).`);
+        n = POINTS.pointsPour(p, m);
+        if (n < 1) throw new HttpsError("invalid-argument", `Montant trop petit pour un point (1 point = ${POINTS.reglage(p, "dhParPoint")} DH).`);
+        maj.mj = { d: jour, m: Math.round((deja + m) * 100) / 100 }; extra.m = m;
+      } else {
+        n = p.type === "montant" ? Math.floor(Math.max(0, Number(montant) || 0) / Math.max(1, parseInt(p.dhParPoint, 10) || 10)) : 1;
+        if (n < 1 || n > 1000) throw new HttpsError("invalid-argument", "Montant trop petit pour un point.");
+      }
+      Object.assign(maj, { points: FieldValue.increment(n), total: FieldValue.increment(n), lastAt: Timestamp.now(), ["vm." + mois]: FieldValue.increment(n) });
+      if (emp) empMaj = { id: emp.id, maj: { ["m." + mois]: FieldValue.increment(1), lastAt: Timestamp.now() } };
     } else if (action === "cadeau") {
-      if (pts < obj) throw new HttpsError("failed-precondition", "Pas encore assez de points pour le cadeau.");
-      n = -obj; maj = { points: FieldValue.increment(-obj), recompenses: FieldValue.increment(1) };
+      if (PTS) {   // mode Points : le commerçant choisit le palier (cadeau) à offrir
+        const l = POINTS.paliersDe(p), pl = l[Number.isInteger(palier) ? palier : 0];
+        if (!pl) throw new HttpsError("invalid-argument", "Cadeau inconnu.");
+        if (pts < pl.points) throw new HttpsError("failed-precondition", `Pas encore assez de points (${pl.points} points pour ce cadeau).`);
+        n = -pl.points; extra.cadeau = pl.cadeau;
+      } else {
+        if (pts < obj) throw new HttpsError("failed-precondition", "Pas encore assez de points pour le cadeau.");
+        n = -obj;
+      }
+      maj = { points: FieldValue.increment(n), recompenses: FieldValue.increment(1) };
     } else {
       if (pts < 1) throw new HttpsError("failed-precondition", "La carte n’a pas de point.");
       n = -1; maj = { points: FieldValue.increment(-1), total: FieldValue.increment(-1) };
     }
-    maj.hist = [{ a: action, n, t: maintenant, e: emp ? emp.nom : "", eid: emp ? emp.id : "" }, ...(Array.isArray(c.hist) ? c.hist : [])].slice(0, 15);
+    const opId = action === "annuler" ? "" : crypto.randomBytes(6).toString("hex");
+    if (action !== "annuler") maj.hist = [{ a: action, n, t: maintenant, e: emp ? emp.nom : "", eid: emp ? emp.id : "", op: opId, qui, ...extra }, ...hist].slice(0, 15);
     t.update(cref, maj);   // → appleCarte met à jour l'iPhone ; l'app appelle /google/sync pour Google Wallet
-    if (emp && action === "visite") t.update(db.doc("fidEmployes/" + emp.id), { ["m." + mois]: FieldValue.increment(1), lastAt: Timestamp.now() });
-    return { ok: true, points: pts + n, objectif: obj, nom: c.nom || "", n };
+    if (empMaj) t.update(db.doc("fidEmployes/" + empMaj.id), empMaj.maj);
+    const total = pts + n;
+    return { ok: true, points: total, objectif: obj, nom: c.nom || "", n, op: opId, annulable: POINTS.ANNULATION_MIN, ...(extra.m ? { montant: extra.m } : {}),
+      ...(PTS ? { prochain: POINTS.prochainPalier(p, total) } : {}) };
   });
   await journal({ role: emp ? "employe" : estAdmin ? "admin" : "gerant", qui: emp ? emp.nom : mailDe(req.auth), action, pid: pref.id, commerce: p.nom,
-    detail: `${r.nom} · ${r.n > 0 ? "+" : ""}${r.n} → ${r.points}/${r.objectif}` });
+    detail: `${r.nom} · ${r.n > 0 ? "+" : ""}${r.n}${r.montant ? ` (${r.montant} DH)` : ""} → ${r.points}${PTS ? " points" : "/" + r.objectif}` });
   return r;
 });
 
@@ -302,18 +347,38 @@ exports.kiffyAcces = onCall({ region: REGION, maxInstances: 3 }, async req => {
 });
 
 // réglages que le gérant peut changer lui-même : récompense, objectif, anniversaire. Tout le design de la carte est réservé à NFC WORK.
-const KIFFY_GERANT = ["recompense", "objectif", "cadeauAnniv", "annivMessage", "annivAuto", "parrainActif", "parrainTampons", "parrainBonus", "parrainPlafond"];
+const KIFFY_GERANT = ["recompense", "objectif", "cadeauAnniv", "annivMessage", "annivAuto", "parrainActif", "parrainTampons", "parrainBonus", "parrainPlafond",
+  "type", "dhParPoint", "minMontant", "plafondCommande", "plafondJour", "paliers", "annivPoints", "confirmer"];
 const PARRAIN_LIMITES = require("./parrainage").LIMITES;
 const KIFFY_METIERS = /^(unie|barber|beaute|cafe|snack|resto|pizzeria|patisserie|glacier|vetement|pressing|hammam|sport|pharmacie|epicerie|telephone|gaming|billard|terrain|location|lavage|garage|autre)?$/;
 exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req => {
   const { pid, champs } = req.data || {};
   const { ref, p, estAdmin } = await kiffyCommerce(req.auth, pid);
   const c = champs && typeof champs === "object" ? champs : {}, maj = {};
+  // mode de fidélité : Visites ↔ Points (Points = pack Pro) ; un commerce qui a déjà des clients doit confirmer
+  const typeFutur = "type" in c ? c.type : p.type;
+  if ("type" in c) {
+    if (!["visites", "montant"].includes(c.type)) throw new HttpsError("invalid-argument", "Mode inconnu.");
+    if (c.type === "montant" && require("./parrainage").packDe(p) !== "pro") throw new HttpsError("permission-denied", "Le mode Points est disponible avec le pack Pro.");
+    const avant = p.type === "montant" ? "montant" : "visites";
+    if (c.type !== avant) {
+      const clients = (await db.collection("fidCartes").where("pid", "==", ref.id).limit(1).get()).size;
+      if (clients && c.confirmer !== true) throw new HttpsError("failed-precondition", "Ce commerce a déjà des clients : confirmez le changement de mode.");
+      maj.type = c.type; maj.unite = c.type === "montant" ? "points" : (p.unite && p.unite !== "points" ? p.unite : "visites");
+    }
+  }
+  const errPts = POINTS.verifierReglagesPoints(c);
+  if (errPts) throw new HttpsError("invalid-argument", errPts);
+  for (const k of Object.keys(POINTS.POINTS_LIMITES)) if (k in c) maj[k] = parseInt(c[k], 10);
+  if ("paliers" in c) {   // l'objectif et la récompense « habituels » = le 1er palier (tout l'existant continue de marcher)
+    const l = POINTS.paliersDe({ paliers: c.paliers });
+    maj.paliers = l; maj.objectif = l[0].points; maj.recompense = l[0].cadeau;
+  }
   const interdits = Object.keys(c).filter(k => !KIFFY_GERANT.includes(k));
   if (!estAdmin && interdits.length) throw new HttpsError("permission-denied", "Contactez NFC WORK pour modifier la carte (" + interdits.slice(0, 4).join(", ") + ").");
   const txt = (k, n) => { if (k in c) maj[k] = String(c[k] || "").trim().slice(0, n); };
   txt("recompense", 80); txt("unite", 30); txt("cadeauAnniv", 80); txt("annivMessage", 300); txt("lieuTexte", 80);
-  if ("objectif" in c) { const o = parseInt(c.objectif, 10); if (!(o >= 1 && o <= 1000)) throw new HttpsError("invalid-argument", "Objectif invalide."); maj.objectif = o; }
+  if ("objectif" in c && !("paliers" in c)) { const o = parseInt(c.objectif, 10); if (!(o >= 1 && o <= 1000)) throw new HttpsError("invalid-argument", "Objectif invalide."); maj.objectif = o; }
   if ("couleur" in c) { if (!/^#[0-9a-fA-F]{6}$/.test(String(c.couleur))) throw new HttpsError("invalid-argument", "Couleur invalide."); maj.couleur = String(c.couleur).toLowerCase(); }
   if ("annivAuto" in c) maj.annivAuto = c.annivAuto === true;
   if ("fondMetier" in c) { if (!KIFFY_METIERS.test(String(c.fondMetier || ""))) throw new HttpsError("invalid-argument", "Photo inconnue."); maj.fondMetier = String(c.fondMetier || ""); }
@@ -322,7 +387,7 @@ exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req =>
     if (c.parrainActif === true && !require("./parrainage").parrainPermis(p)) throw new HttpsError("permission-denied", "Disponible avec le pack Pro.");
     maj.parrainActif = c.parrainActif === true;
   }
-  for (const [k, [min, max]] of Object.entries(PARRAIN_LIMITES)) if (k in c) {
+  for (const [k, [min, max]] of Object.entries(require("./parrainage").limitesParrain(typeFutur))) if (k in c) {
     const n = parseInt(c[k], 10);
     if (!(n >= min && n <= max)) throw new HttpsError("invalid-argument", `Parrainage : valeur entre ${min} et ${max}.`);
     maj[k] = n;
@@ -623,4 +688,26 @@ exports.kiffyApercus = onDocumentWritten({ document: "fidProgrammes/{pid}", regi
     headers: { Authorization: "Bearer " + GITHUB_APERCUS.value(), Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "nfcwork-functions" },
     body: JSON.stringify({ event_type: "apercus-parrainage", client_payload: { pid: ev.params.pid, raison } }) }).catch(e => ({ status: 0, e }));
   console.log("aperçus parrainage", raison, "→ GitHub", r.status);   // 204 = tâche lancée (jamais le jeton dans les journaux)
+});
+
+/* ---------- 11) 🎂 mode Points : bonus d'anniversaire (une fois par an, le matin du jour J) ---------- */
+exports.kiffyAnnivPoints = onSchedule({ schedule: "10 9 * * *", timeZone: "Africa/Casablanca", region: REGION }, async () => {
+  const j = jourMaroc().slice(5), an = jourMaroc().slice(0, 4), progs = {};
+  const s = await db.collection("fidCartes").where("anniv", "==", j).get();
+  let n = 0;
+  for (const d of s.docs) {
+    const c = d.data();
+    if (!(c.pid in progs)) progs[c.pid] = await programme(c.pid);
+    const p = progs[c.pid];
+    if (!p || p.actif === false || !POINTS.modePoints(p) || POINTS.reglage(p, "annivPoints") < 1) continue;
+    const b = POINTS.reglage(p, "annivPoints");
+    const ok = await db.runTransaction(async t => {
+      const x = (await t.get(d.ref)).data(); if (!x || x.annivPts === an) return false;
+      t.update(d.ref, { points: FieldValue.increment(b), annivPts: an,
+        hist: [{ a: "anniv", n: b, t: Date.now(), e: "", eid: "", qui: "Anniversaire" }, ...(Array.isArray(x.hist) ? x.hist : [])].slice(0, 15) });
+      return true;
+    }).catch(e => { console.log("anniv points", d.id, e.message); return false; });
+    if (ok) { n++; await fetch(WORKER.value() + "/google/sync?c=" + encodeURIComponent(d.id)).catch(() => {}); }
+  }
+  console.log("anniversaires (points) :", n);
 });

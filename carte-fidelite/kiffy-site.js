@@ -274,7 +274,7 @@
     { id: "essentiel", nom: "Essentiel", desc: "Toute la carte de fidélité pour votre commerce.", prix: { mois: 199, "6mois": 995, an: 1990 }, visible: true,
       inclus: ["Carte Apple Wallet et Google Wallet à votre logo et à vos couleurs", "Tampons et cadeaux", "Anniversaire automatique", "Notifications Wallet", "Tableau de bord commerçant (app Kiffy)", "1 plaque NFC + QR", "Stickers"] },
     { id: "pro", nom: "Pro", desc: "Tout l’Essentiel, plus le parrainage pour attirer de nouveaux clients.", prix: { mois: 299, "6mois": 1495, an: 2990 }, visible: true, reco: true,
-      inclus: ["Tout l’Essentiel", "Parrainage", "Messages Wallet promotionnels", "Support prioritaire", { t: "Mode Points", bientot: true }] },
+      inclus: ["Tout l’Essentiel", "Parrainage", "Mode Points : 1 point par montant dépensé, plusieurs cadeaux", "Messages Wallet promotionnels", "Support prioritaire"] },
     { id: "entreprise-petite", nom: "Entreprise", visible: false },
     { id: "entreprise-grande", nom: "Grande entreprise", visible: false }
   ];
@@ -282,7 +282,7 @@
   const COMPARATIF = [
     ["Carte Apple Wallet et Google Wallet à votre logo et à vos couleurs", 1, 1], ["Tampons", 1, 1], ["Cadeaux", 1, 1], ["Anniversaire automatique", 1, 1],
     ["Notifications Wallet", 1, 1], ["Tableau de bord commerçant", 1, 1], ["Plaque NFC + QR", "1", "1"], ["Stickers", 1, 1],
-    ["Parrainage", 0, 1], ["Messages Wallet promotionnels", 0, 1], ["Mode Points", 0, "bientot"], ["Support prioritaire", 0, 1]
+    ["Parrainage", 0, 1], ["Mode Points (selon le montant)", 0, 1], ["Messages Wallet promotionnels", 0, 1], ["Support prioritaire", 0, 1]
   ];
   let periode = "mois";
   function dessinerPacks() {

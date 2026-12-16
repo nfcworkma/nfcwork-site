@@ -18,9 +18,12 @@ const DEFAUTS = { parrainTampons: 1, parrainBonus: 0, parrainPlafond: 5 };
 // (pack choisi dans la fiche, sinon celui de l'abonnement ; ancien tarif = « standard », comme l'Essentiel)
 const packDe = p => { const k = (p && p.kiffy) || {}, ok = v => ["essentiel", "pro", "standard"].includes(v); return ok(p && p.pack) ? p.pack : ok(k.pack) ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
 const parrainPermis = p => !!p && (p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro");
-const borne = (k, v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(LIMITES[k][1], Math.max(LIMITES[k][0], n)) : DEFAUTS[k]; };
-const reglesParrain = p => ({ actif: !!p && p.parrainActif === true && parrainPermis(p), tampons: borne("parrainTampons", p && p.parrainTampons),
-  bonus: borne("parrainBonus", p && p.parrainBonus), plafond: borne("parrainPlafond", p && p.parrainPlafond) });
+// mode Points : les récompenses de parrainage sont des points (bornes plus larges)
+const LIMITES_POINTS = { parrainTampons: [1, 10000], parrainBonus: [0, 10000], parrainPlafond: [1, 100] };
+const limitesParrain = type => type === "montant" ? LIMITES_POINTS : LIMITES;
+const borne = (k, v, type) => { const L = limitesParrain(type), n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(L[k][1], Math.max(L[k][0], n)) : DEFAUTS[k]; };
+const reglesParrain = p => ({ actif: !!p && p.parrainActif === true && parrainPermis(p), tampons: borne("parrainTampons", p && p.parrainTampons, p && p.type),
+  bonus: borne("parrainBonus", p && p.parrainBonus, p && p.type), plafond: borne("parrainPlafond", p && p.parrainPlafond, p && p.type) });
 const codeOk = c => /^[A-Z2-9]{6}$/.test(String(c || "")) && [...c].every(x => ALPHA.includes(x));
 const appareilOk = a => /^[A-Za-z0-9_-]{12,64}$/.test(String(a || ""));
 const telNorm = t => String(t || "").replace(/\D/g, "").slice(-9);
@@ -153,4 +156,5 @@ module.exports = ({ db, FieldValue, Timestamp, mois, aleatoire }) => {
 module.exports.reglesParrain = reglesParrain;
 module.exports.parrainPermis = parrainPermis;
 module.exports.packDe = packDe;
+module.exports.limitesParrain = limitesParrain;
 module.exports.LIMITES = LIMITES;

@@ -149,7 +149,10 @@
   const coupe = p => p.actif === false || (!!p.expire && jourLocal() > String(p.expire));
   function etat(titre, texte, spin) { app.innerHTML = `<div class="state"><div>${spin ? '<div class="spin"></div>' : ""}${titre ? `<h1>${esc(titre)}</h1>` : ""}<div>${esc(texte || "")}</div></div></div>`; }
   const unite = p => p.unite || (p.type === "montant" ? "points" : p.type === "articles" ? "articles" : "visites");
-  const regle = p => p.type === "montant" ? `${p.dhParPoint || 10} DH = 1 point · ${p.objectif} points = ${p.recompense}`
+  // 💯 mode Points : paliers de cadeaux (mêmes règles que le serveur)
+  const paliersDe = p => { const l = (Array.isArray(p.paliers) ? p.paliers : []).map(x => ({ points: parseInt(x && x.points, 10) || 0, cadeau: String((x && x.cadeau) || "").trim() })).filter(x => x.points >= 1 && x.cadeau).sort((a, b) => a.points - b.points);
+    return l.length ? l : [{ points: Math.max(1, parseInt(p.objectif, 10) || 10), cadeau: String(p.recompense || "Une récompense") }]; };
+  const regle = p => p.type === "montant" ? `1 point pour ${p.dhParPoint || 10} DH · ` + paliersDe(p).map(x => `${x.points} points = ${x.cadeau}`).join(" · ")
     : `${p.objectif} ${unite(p)} = ${p.recompense}`;
   const confirmeClient = p => p.employes && (p.modeEmploye === "confirme" || p.modeEmploye === "les2");
   const tsMs = v => v ? Date.parse(v) : 0;
@@ -157,6 +160,7 @@
   /* ---------- carte ---------- */
   let carte = null, prog = null, minuteur = null;
   function rendreCarte(msg, nouveau) {
+    if (prog.type === "montant") return rendrePoints(msg);
     const p = prog, c = carte, obj = Math.max(1, p.objectif || 10), pts = c.points || 0, pret = pts >= obj;
     const tampons = p.type !== "montant" && obj <= 15;
     const reste = Math.max(0, obj - pts);
@@ -198,6 +202,30 @@
     const b = e.target.closest("[data-copier]"); if (!b) return;
     try { await navigator.clipboard.writeText(b.dataset.copier); b.textContent = "✓ Lien copié"; } catch (x) { prompt("Copiez le lien :", b.dataset.copier); }
   });
+  // 💯 carte en mode Points : solde, prochain cadeau, tous les paliers
+  function rendrePoints(msg) {
+    const p = prog, c = carte, pts = c.points || 0, l = paliersDe(p), prochain = l.find(x => x.points > pts), atteints = l.filter(x => x.points <= pts);
+    const cible = (prochain || l[l.length - 1]).points, pret = atteints[atteints.length - 1];
+    app.innerHTML = `${brand(p)}
+      ${msg ? `<div class="msg ${msg[0]}">${msg[1]}</div>` : ""}
+      ${badgeWallet(c)}
+      ${voteBloc()}
+      ${pret ? `<div class="msg win">🎁 Bravo ! Votre cadeau est disponible : ${esc(pret.cadeau)}. Montrez cette carte à la caisse.</div>` : ""}
+      <section class="card" aria-label="Carte fidélité">
+        <div class="top"><div><div class="lbl">Membre</div><div class="who">${esc(c.nom)}</div></div><div class="lbl">${esc(p.nom)}</div></div>
+        <div class="big">${pts} <small>points</small></div><div class="bar"><i style="width:${Math.min(100, pts / cible * 100)}%"></i></div>
+        <div class="reward">${prochain ? `Encore <b>${prochain.points - pts} points</b> pour votre cadeau : ${esc(prochain.cadeau)}` : `🎁 <b>${esc(pret.cadeau)}</b> · disponible !`}</div>
+      </section>
+      <div class="paper" style="margin-top:14px;padding:14px 16px"><b style="display:block;margin-bottom:8px">Vos cadeaux</b>
+        ${l.map(x => `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line)"><span>${x.points <= pts ? "✅" : "🎁"} ${esc(x.cadeau)}</span><b style="white-space:nowrap">${x.points} pts</b></div>`).join("")}
+        <p class="tip" style="margin:8px 0 0;text-align:left">1 point pour ${esc(p.dhParPoint || 10)} DH d’achat.</p></div>
+      ${parrainBloc()}
+      <div class="qrbox">${window.QRGEN.svg(SITE + "/f/?c=" + c.id, { marge: 1 })}<small>Montrez ce code à la caisse</small></div>
+      <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez <b>Ajouter à Apple Wallet</b>" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : WALLET ? "touchez <b>Ajouter à Google Wallet</b>" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
+      ${pro ? `<div class="pro"><b>Espace commerçant</b><a class="btn primary" href="/espace/fidelite.html#c=${esc(c.id)}">Ouvrir cette carte</a></div>` : ""}
+      ${pied}`;
+    tenterAutoWallet();
+  }
   // 📲 le bouton Wallet officiel, tout en haut : Apple sur iPhone, Google sur Android
   function badgeWallet(c) {
     if (!WALLET) return "";
@@ -245,7 +273,7 @@
         const n = await lire("fidCartes/" + carte.id); if (!n) return;
         const avant = carte.points || 0, voteAvant = carte.voteDispo, codeAvant = carte.codeParrain; carte = n;
         if ((n.points || 0) !== avant) walletSync(carte.id);
-        if ((n.points || 0) > avant) rendreCarte(["ok", `✓ +${n.points - avant} ${n.points - avant > 1 ? unite(prog) : "point"} ajouté${n.points - avant > 1 ? "s" : ""}`], true);
+        if ((n.points || 0) > avant) rendreCarte(["ok", prog.type === "montant" ? `✓ +${n.points - avant} point${n.points - avant > 1 ? "s" : ""}` : `✓ +${n.points - avant} ${n.points - avant > 1 ? unite(prog) : "point"} ajouté${n.points - avant > 1 ? "s" : ""}`], true);
         else if ((n.points || 0) < avant) rendreCarte(["ok", "🎁 Récompense utilisée. Merci et à bientôt !"]);
         else if (n.voteDispo !== voteAvant || n.codeParrain !== codeAvant) rendreCarte();
       } catch (e) {}

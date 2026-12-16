@@ -140,6 +140,15 @@
   const packDe = p => { const k = (p && p.kiffy) || {}; return NOMS_PACK[p && p.pack] ? p.pack : NOMS_PACK[k.pack] ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
   // parrainage permis : « Autorisé » / « Bloqué » par NFC WORK, sinon selon le pack (Pro seulement)
   const ACCES_PARRAIN = { pack: "Selon le pack", autorise: "Autorisé", bloque: "Bloqué" };
+  // 💯 mode Points (type « montant ») : mêmes règles que le serveur (functions/points.js)
+  const modePoints = p => !!p && p.type === "montant";
+  const paliersDe = p => { const l = (Array.isArray(p.paliers) ? p.paliers : []).map(x => ({ points: parseInt(x && x.points, 10) || 0, cadeau: String((x && x.cadeau) || "").trim() })).filter(x => x.points >= 1 && x.cadeau).sort((a, b) => a.points - b.points);
+    return l.length ? l : [{ points: Math.max(1, parseInt(p.objectif, 10) || 10), cadeau: String(p.recompense || "Une récompense") }]; };
+  const etatPoints = (p, pts) => { const l = paliersDe(p), prochain = l.find(x => x.points > pts) || null, atteints = l.filter(x => x.points <= pts);
+    return { l, prochain, manque: prochain ? prochain.points - pts : 0, pret: atteints.length ? atteints[atteints.length - 1] : null, cible: (prochain || l[l.length - 1]).points }; };
+  const regPts = (p, k, d) => { const n = parseInt(p[k], 10); return Number.isFinite(n) ? n : d; };
+  const ANNULATION_MIN = 10;
+  let derniereOp = null;   // dernière opération (mode Points) : bouton « Annuler » pendant 10 minutes
   const parrainPermis = p => p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro";
   const moisEntre = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(4) - +a.slice(4));
 
@@ -346,7 +355,7 @@
       if (rafraichissement) return;               // la caméra reste ouverte
       return ecranEmploye();
     }
-    if (rafraichissement && (r === "scanner" || r === "message" || r === "equipe")) return;   // ne pas couper la caméra / la saisie
+    if (rafraichissement && (r === "scanner" || r === "message" || r === "equipe" || r === "mode")) return;   // ne pas couper la caméra / la saisie
     if (rafraichissement && r === "reglages") return ecranReglages(true);
     switch (r) {
       case "clients": return ecranClients();
@@ -355,6 +364,7 @@
       case "message": return ecranMessage();
       case "anniversaires": return ecranAnniversaires();
       case "parrainage": return ecranParrainage(rafraichissement);
+      case "mode": return ecranMode();
       case "reglages": return ecranReglages();
       case "equipe": return ecranEquipe();
       default: return ecranAccueil();
@@ -576,7 +586,7 @@
   const cadeaux = () => cartes.reduce((s, c) => s + (c.recompenses || 0), 0);
   const annivDans = c => { if (!c.anniv) return -1; for (let i = 0; i < 7; i++) if (c.anniv === jourMMJJ(i)) return i; return -1; };
   const annivJour = () => cartes.filter(c => annivDans(c) === 0);
-  const progression = c => P.type === "montant" || objectif(P) > 15 ? `${c.points || 0}/${objectif(P)}` : `${Math.min(c.points || 0, objectif(P))}/${objectif(P)}`;
+  const progression = c => modePoints(P) ? `${c.points || 0} pts` : P.type === "montant" || objectif(P) > 15 ? `${c.points || 0}/${objectif(P)}` : `${Math.min(c.points || 0, objectif(P))}/${objectif(P)}`;
   const empNom = id => (employes.find(e => e.id === id) || {}).nom || "";
 
   /* ================= ACCUEIL (gérant) ================= */
@@ -768,15 +778,26 @@
         <div class="scan-txt"><b>Scannez le QR de la carte</b><span>Le client ouvre sa carte Kiffy dans Apple Wallet ou Google Wallet</span></div>
         <div class="ou">OU</div>
         <button class="btn-ligne" id="cherche">Chercher par prénom</button>
-        ${r ? `<div class="resultat${r.ok ? "" : " ko"}">${r.ok ? ic("circle-check", 24, "color:#16C172") : ic("alert-triangle", 24, "color:#FF8A8A")}<span style="flex:1"><b>${esc(r.titre)}</b><span class="s">${esc(r.sous)}</span></span></div>` : ""}
+        ${r ? `<div class="resultat${r.ok ? "" : " ko"}">${r.ok ? ic("circle-check", 24, "color:#16C172") : ic("alert-triangle", 24, "color:#FF8A8A")}<span style="flex:1"><b>${esc(r.titre)}</b><span class="s">${esc(r.sous)}</span></span>${r.ok && r.op && Date.now() - r.t < ANNULATION_MIN * 60000 ? `<button class="pilule" id="emp-annuler" style="margin-left:8px">Annuler</button>` : ""}</div>` : ""}
       </div></div>`;
     $("#changer").onclick = verrouiller;
+    if ($("#emp-annuler")) $("#emp-annuler").onclick = async () => {
+      if (!(await confirmer("Annuler cette opération ?", `${r.titre}. La carte revient comme avant.`, "Oui, annuler", true))) return;
+      try { await appel("kiffyVisite", { cid: r.cid, eid: session.eid, action: "annuler", op: r.op }); walletSync(r.cid); dernierResultat = { ok: true, titre: "Opération annulée", sous: r.titre }; route(); } catch (e) { erreur(e); }
+    };
     const ouvrir = cid => remplacer("#/client/" + encodeURIComponent(cid));
     lancerScan($("#cadre"), ouvrir);
     $("#cherche").onclick = () => chercher(ouvrir, true);
   }
 
   /* ================= CARTE DU CLIENT ================= */
+  // une ligne d'historique : montant, points, cadeau, qui (commerçant ou employé)
+  const ligneHist = h => {
+    const t = h.a === "visite" ? (h.m ? `+${h.n} points · ${h.m} DH` : `+${h.n} ${h.n > 1 ? "points" : "visite"}`) : h.a === "cadeau" ? (h.cadeau ? `Cadeau : ${esc(h.cadeau)} (${h.n} pts)` : "Cadeau offert")
+      : h.a === "ajust" ? `${h.n > 0 ? "+" : ""}${h.n} point${Math.abs(h.n) > 1 ? "s" : ""} (${esc(h.motif || "correction")})` : h.a === "parrain" ? `+${h.n} parrainage` : h.a === "bienvenue" ? `+${h.n} bienvenue (parrainé)`
+      : h.a === "anniv" ? `+${h.n} anniversaire` : "-1 point";
+    return t + (h.e ? " · " + esc(h.e) : h.qui && h.a !== "anniv" ? " · " + esc(h.qui) : "") + (h.annule ? " · annulé" : "");
+  };
   async function ecranClient(cid) {
     cid = decodeURIComponent(cid || "");
     let c = cartes.find(x => x.id === cid);
@@ -788,7 +809,8 @@
       app.innerHTML = `${bandeauAdmin()}<div class="ecran"><div class="barre"><a class="retour" href="${retour}" data-remplacer aria-label="Retour">${S.retour()}</a><span class="t">Carte introuvable</span></div><div class="page"><div class="carte"><p class="muted" style="margin:0">Cette carte n’existe pas ou n’est pas de ce commerce.</p></div></div></div>`;
       return brancherAdmin();
     }
-    const obj = objectif(P), pts = c.points || 0, u = unite(P), tamp = P.type !== "montant" && obj <= 15;
+    const obj = objectif(P), pts = c.points || 0, u = unite(P), tamp = P.type !== "montant" && obj <= 15, PT = modePoints(P), EP = PT ? etatPoints(P, pts) : null;
+    const opRecente = PT && derniereOp && derniereOp.cid === c.id && Date.now() - derniereOp.t < ANNULATION_MIN * 60000 ? derniereOp : null;
     const depuis = ms(c.createdAt) ? new Date(ms(c.createdAt)).toLocaleDateString("fr-FR", { month: "short" }) : "";
     let choisi = emp ? session.eid : "";
     const equipe = !emp && P.employes && actifs().length;
@@ -799,36 +821,60 @@
           <svg width="358" height="200" viewBox="0 0 358 200" aria-hidden="true" style="position:absolute;right:-40px;top:-40px"><g fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="2"><circle cx="300" cy="40" r="60"/><circle cx="300" cy="40" r="100"/></g></svg>
           <div class="h" style="color:${clair(P.couleur) ? "#0A0A0A" : "#FFFFFF"}"><div><div class="k" style="color:inherit;opacity:.75">CLIENT</div><div class="n">${esc(emp ? prenom(c.nom) : c.nom)}</div>${emp ? "" : `<div class="d" style="color:inherit;opacity:.8">${esc(masque(c.tel))}${depuis ? " · client depuis " + esc(depuis) : ""}</div>`}</div><div class="mk">kiffy</div></div>
           ${tamp ? `<div class="tampons">${Array.from({ length: obj }, (_, i) => i < Math.min(pts, obj) ? `<span class="plein" style="color:${esc(P.couleur || "#16C172")}">${i === obj - 1 ? S.cadeau(20, "currentColor") : logoSrc(P) ? logoTampon(logoSrc(P), P.couleur) : S.coche(20, "currentColor")}</span>` : `<span class="vide">${i === obj - 1 ? S.cadeau(20, "#0A0A0A") : ""}</span>`).join("")}</div>`
+            : PT ? `<div class="jauge"><i style="width:${Math.min(100, Math.round(pts / EP.cible * 100))}%"></i></div><div style="position:relative;margin-top:8px;font-weight:800;font-size:22px">${pts} points</div>`
             : `<div class="jauge"><i style="width:${Math.min(100, Math.round(pts / obj * 100))}%"></i></div><div style="position:relative;margin-top:8px;font-weight:800;font-size:20px">${pts} / ${obj} ${esc(u)}</div>`}
-          <div class="reste">${S.cadeau(18, "#0A0A0A")} ${esc(P.recompense || "Une récompense")} · ${pts >= obj ? "prêt à offrir !" : `encore ${obj - pts} ${esc(u)}`}</div>
+          <div class="reste">${S.cadeau(18, "#0A0A0A")} ${PT ? (EP.pret ? `${esc(EP.pret.cadeau)} · prêt à offrir !` : `Encore ${EP.manque} points pour : ${esc(EP.prochain.cadeau)}`) : `${esc(P.recompense || "Une récompense")} · ${pts >= obj ? "prêt à offrir !" : `encore ${obj - pts} ${esc(u)}`}`}</div>
         </div>
         ${P.actif === false ? `<div class="pause">Commerce en pause : ajout impossible.</div>` : ""}
         ${!emp && c.parrainage === "en_attente" ? `<div class="kv carte" style="padding:12px 14px">${ic("user-plus", 18)}<span style="flex:1">Client parrainé : sa 1re visite valide le parrainage.</span></div>` : ""}
-        ${P.type === "montant" ? `<label class="champ">Montant de l’achat (DH)<input id="mt" type="number" inputmode="decimal" min="1" placeholder="Ex. 120"></label><div class="muted" style="font-size:12.5px;margin-top:-8px">${esc(P.dhParPoint || 10)} DH = 1 point</div>` : ""}
+        ${opRecente ? `<div class="carte" style="display:flex;align-items:center;gap:10px;padding:12px 14px">${ic("circle-check", 20, "color:#16C172")}<span style="flex:1;font-size:14px"><b>${esc(opRecente.texte)}</b><br><span class="muted" style="font-size:12.5px">Erreur ? Annulable pendant ${ANNULATION_MIN} minutes.</span></span><button class="btn-clair" id="annuler" style="padding:8px 12px">Annuler</button></div>` : ""}
+        ${P.type === "montant" ? `<label class="champ">Montant de la commande (DH)<input id="mt" type="number" inputmode="decimal" min="1" placeholder="Ex. 230"></label><div class="muted" style="font-size:12.5px;margin-top:-8px">1 point pour ${esc(P.dhParPoint || 10)} DH${PT && regPts(P, "minMontant", 0) ? ` · minimum ${regPts(P, "minMontant", 0)} DH` : ""}</div>` : ""}
         <button class="btn-noir gros" id="ajout" ${P.actif === false ? "disabled" : ""}>${S.plus(24, "#16C172")}${P.type === "montant" ? "Ajouter les points" : "Ajouter 1 visite"}</button>
-        ${!emp && pts >= obj ? `<button class="btn-vert" id="cadeau">${S.cadeau(20, "#0A0A0A")} Offrir le cadeau</button>` : ""}
+        ${!emp && (PT ? !!EP.pret : pts >= obj) ? `<button class="btn-vert" id="cadeau">${S.cadeau(20, "#0A0A0A")} Offrir ${PT ? "un cadeau" : "le cadeau"}</button>` : ""}
         ${equipe ? `<div class="carte"><h3>Qui a servi le client ?</h3><div class="qui-servi">${actifs().map(e => `<button data-e="${esc(e.id)}">${esc(e.nom)}</button>`).join("")}</div></div>` : ""}
-        ${emp ? "" : `<div class="carte"><h3>Historique</h3>${(c.hist || []).length ? c.hist.slice(0, 8).map(h => `<div class="histo"><span>${h.a === "visite" ? `+${h.n} ${h.n > 1 ? "points" : "visite"}` : h.a === "cadeau" ? "Cadeau offert" : h.a === "ajust" ? `${h.n > 0 ? "+" : ""}${h.n} point${Math.abs(h.n) > 1 ? "s" : ""} (${esc(h.motif || "correction")})` : h.a === "parrain" ? `+${h.n} parrainage` : h.a === "bienvenue" ? `+${h.n} bienvenue (parrainé)` : "-1 point"}${h.e ? " · " + esc(h.e) : ""}</span><span class="q">${esc(quand(h.t))}</span></div>`).join("") : `<div class="vide" style="padding:10px 0 4px">Les prochaines visites s’afficheront ici.</div>`}</div>
+        ${emp ? "" : `<div class="carte"><h3>Historique</h3>${(c.hist || []).length ? c.hist.slice(0, 8).map(h => `<div class="histo"${h.annule ? ' style="text-decoration:line-through;opacity:.55"' : ""}><span>${ligneHist(h)}</span><span class="q">${esc(quand(h.t))}</span></div>`).join("") : `<div class="vide" style="padding:10px 0 4px">Les prochaines visites s’afficheront ici.</div>`}</div>
         <div class="actions-g"><button class="btn-clair" id="moins">Retirer 1 point</button><button class="btn-clair danger" id="suppr">${ic("trash", 16)} Supprimer</button></div>`}
       </div></div>`;
     brancherAdmin();
     $$("[data-e]").forEach(b => (b.onclick = () => { choisi = choisi === b.dataset.e ? "" : b.dataset.e; $$("[data-e]").forEach(x => x.classList.toggle("on", x.dataset.e === choisi)); }));
     $("#ajout").onclick = async () => {
-      const b = $("#ajout"); const montant = $("#mt") ? parseFloat($("#mt").value) : 0;
-      if (P.type === "montant" && !(montant > 0)) { toast("Écrivez le montant de l’achat."); return; }
+      const b = $("#ajout"); const montant = $("#mt") ? Math.round((parseFloat(String($("#mt").value).replace(",", ".")) || 0) * 100) / 100 : 0;
+      if (P.type === "montant" && !(montant > 0)) { toast("Écrivez le montant de la commande."); return; }
+      if (PT) {   // contrôles avant l'envoi + confirmation « Ajouter 23 points pour 230 DH ? »
+        const dh = Math.max(1, regPts(P, "dhParPoint", 10)), n = Math.floor(montant / dh), min = regPts(P, "minMontant", 0), maxC = regPts(P, "plafondCommande", 5000);
+        if (montant < min) { toast(`Montant minimum : ${min} DH.`); return; }
+        if (montant > maxC) { toast(`Montant trop élevé : ${maxC} DH maximum par commande. Vérifiez la saisie.`, true); return; }
+        if (n < 1) { toast(`Montant trop petit pour un point (1 point = ${dh} DH).`); return; }
+        if (!(await confirmer(`Ajouter ${n} point${n > 1 ? "s" : ""} pour ${montant.toLocaleString("fr-FR")} DH ?`, `${prenom(c.nom)} · 1 point pour ${dh} DH (arrondi vers le bas).`, "Ajouter"))) return;
+      }
       b.disabled = true;
       try {
         const r = await appel("kiffyVisite", { cid: c.id, eid: choisi || "", action: "visite", montant });
         walletSync(c.id); if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
-        const msg = `+${r.n} · ${r.points}/${r.objectif}${r.points >= r.objectif ? " · cadeau prêt !" : ""}`;
-        if (emp) { dernierResultat = { ok: true, titre: `${prenom(r.nom)} · +${r.n} ${r.n > 1 ? "points" : "visite"}`, sous: `${r.points}/${r.objectif} · ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` }; return remplacer("#/emp"); }
+        if (PT) derniereOp = { cid: c.id, op: r.op, t: Date.now(), texte: `+${r.n} points pour ${montant.toLocaleString("fr-FR")} DH` };
+        const msg = PT ? `+${r.n} points · ${r.points} points${r.prochain ? ` · encore ${r.prochain.manque} pour le cadeau` : " · cadeau disponible !"}` : `+${r.n} · ${r.points}/${r.objectif}${r.points >= r.objectif ? " · cadeau prêt !" : ""}`;
+        if (emp) { dernierResultat = { ok: true, titre: `${prenom(r.nom)} · +${r.n} ${r.n > 1 ? "points" : "visite"}`, sous: PT ? `${montant.toLocaleString("fr-FR")} DH · ${r.points} points` : `${r.points}/${r.objectif} · ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`, ...(PT ? { cid: c.id, op: r.op, t: Date.now() } : {}) }; return remplacer("#/emp"); }
         toast(msg); route(true);
       } catch (e) {
         if (emp) { dernierResultat = { ok: false, titre: prenom(c.nom), sous: e.message || "Échec" }; return remplacer("#/emp"); }
         erreur(e); b.disabled = false;
       }
     };
-    if ($("#cadeau")) $("#cadeau").onclick = async () => {
+    if ($("#annuler")) $("#annuler").onclick = async () => {
+      if (!(await confirmer("Annuler cette opération ?", `${opRecente.texte} · ${prenom(c.nom)}. La carte revient comme avant.`, "Oui, annuler", true))) return;
+      try { await appel("kiffyVisite", { cid: c.id, action: "annuler", op: opRecente.op }); derniereOp = null; walletSync(c.id); toast("Opération annulée"); route(true); } catch (e) { erreur(e); }
+    };
+    if ($("#cadeau") && PT) $("#cadeau").onclick = () => {   // mode Points : le commerçant choisit le cadeau (palier)
+      const f = feuille(`<h2>Offrir un cadeau</h2><p class="muted" style="margin:0;font-size:14px">${esc(prenom(c.nom))} a <b>${pts} points</b>.</p>
+        <div class="carte liste">${EP.l.map((x, i) => `<button class="ligne" data-pl="${i}" ${x.points > pts ? "disabled style=\"opacity:.45\"" : ""}><span class="txt"><b>${esc(x.cadeau)}</b><span>${x.points} points${x.points > pts ? ` · encore ${x.points - pts}` : ""}</span></span>${x.points <= pts ? S.chev() : ""}</button>`).join("")}</div>
+        <button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      $$("[data-pl]", f).forEach(b => (b.onclick = async () => {
+        const x = EP.l[+b.dataset.pl]; if (x.points > pts) return;
+        if (!(await confirmer(`Offrir « ${x.cadeau} » ?`, `${x.points} points seront retirés de la carte de ${prenom(c.nom)}.`, "Oui, offrir"))) return;
+        try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", palier: +b.dataset.pl }); f.remove(); derniereOp = { cid: c.id, op: r.op, t: Date.now(), texte: `Cadeau offert : ${x.cadeau}` }; walletSync(c.id); toast("Cadeau offert"); route(true); } catch (e) { erreur(e); }
+      }));
+    };
+    else if ($("#cadeau")) $("#cadeau").onclick = async () => {
       if (!(await confirmer("Offrir le cadeau ?", `${P.recompense || "La récompense"} pour ${prenom(c.nom)}. ${obj} ${u} seront retirés de sa carte.`, "Oui, offrir"))) return;
       try { await appel("kiffyVisite", { cid: c.id, action: "cadeau" }); walletSync(c.id); toast("Cadeau offert"); } catch (e) { erreur(e); }
     };
@@ -951,7 +997,8 @@
         <div class="carte" style="display:flex;align-items:center;gap:14px"><div class="logo-c" style="width:56px;height:56px;border-radius:16px;background:${esc(P.couleur || "#16C172")};display:flex;align-items:center;justify-content:center;font-family:var(--logo);font-weight:800;font-size:26px;overflow:hidden;color:${clair(P.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(P)}</div>
           <div style="flex:1;min-width:0"><b style="display:block;font-size:17px">${esc(P.nom)}</b><span style="font-size:13px;color:#5B665F">${esc(nomMetier(P.metier))}${P.ville ? " · " + esc(P.ville) : ""}</span></div></div>
         <div class="carte menu"><div class="sect">CE QUE VOUS POUVEZ CHANGER</div>
-          ${opt("r-prog", ic("target"), "Objectif et récompense", `${objectif(P)} ${unite(P)}`)}
+          ${opt("r-mode", ic("chart-bar"), "Mode de fidélité", modePoints(P) ? "Points" : "Visites")}
+          ${opt("r-prog", ic("target"), modePoints(P) ? "Points et cadeaux" : "Objectif et récompense", modePoints(P) ? `${paliersDe(P).length} cadeau${paliersDe(P).length > 1 ? "x" : ""}` : `${objectif(P)} ${unite(P)}`)}
           ${opt("r-anniv", ic("cake"), "Anniversaires", P.cadeauAnniv || "")}
           ${opt("r-parrain", ic("user-plus"), "Parrainage", !parrainPermis(P) ? "Pro" : P.parrainActif === true ? "activé" : "désactivé")}</div>
         <div class="carte menu"><div class="sect" style="display:flex;align-items:center;gap:6px">${ic("lock", 14)} DESIGN DE LA CARTE · NFC WORK</div>
@@ -972,7 +1019,8 @@
       </div>${nav("reglages")}</div>`;
     brancherAdmin();
     $("#r-design").onclick = () => designLecture();
-    $("#r-prog").onclick = () => reglageProgramme();
+    $("#r-prog").onclick = () => modePoints(P) ? aller("#/mode") : reglageProgramme();
+    $("#r-mode").onclick = () => aller("#/mode");
     $("#r-anniv").onclick = () => aller("#/anniversaires");
     $("#r-parrain").onclick = () => aller("#/parrainage");
     $("#r-lieu").onclick = () => designLecture(true);
@@ -1062,11 +1110,77 @@
     });
   }
 
+  /* ================= MODE DE FIDÉLITÉ : VISITES OU POINTS ================= */
+  // Visites : 1 tampon par visite. Points (pack Pro) : montant saisi au scan, points calculés, paliers de cadeaux.
+  // Changer de mode quand le commerce a des clients demande une confirmation ; les cartes gardent leur solde.
+  let MO = null;
+  function ecranMode() {
+    const pro = packDe(P) === "pro", deja = modePoints(P);
+    if (!MO || MO.pid !== P.id) MO = { pid: P.id, type: deja ? "montant" : "visites", dhParPoint: regPts(P, "dhParPoint", 10), minMontant: regPts(P, "minMontant", 0),
+      plafondCommande: regPts(P, "plafondCommande", 5000), plafondJour: regPts(P, "plafondJour", 5000), annivPoints: regPts(P, "annivPoints", 0),
+      paliers: deja ? paliersDe(P).map(x => ({ ...x })) : [{ points: 100, cadeau: P.recompense || "1 cadeau offert" }, { points: 200, cadeau: "" }] };
+    const champ = (id, l, v, aide) => `<label class="champ">${esc(l)}<input id="${id}" type="number" inputmode="numeric" min="0" value="${esc(v)}">${aide ? `<span class="muted" style="font-size:12px;font-weight:500">${aide}</span>` : ""}</label>`;
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
+      <div class="barre"><a class="retour" href="#/reglages" aria-label="Retour">${S.retour()}</a><span class="t">Mode de fidélité</span></div>
+      <div class="page">
+        <div class="carte" style="display:flex;flex-direction:column;gap:10px">
+          <div class="seg" role="radiogroup" aria-label="Mode"><button data-mo="visites" class="${MO.type === "visites" ? "on" : ""}">Visites</button>
+            <button data-mo="montant" class="${MO.type === "montant" ? "on" : ""}" ${pro || deja ? "" : "disabled"}>${pro || deja ? "" : ic("lock", 14) + " "}Points</button></div>
+          <div class="muted" style="font-size:13px">${MO.type === "visites" ? "1 tampon par visite, le cadeau après un nombre de visites." : "Vous saisissez le montant de la commande au scan : les points sont calculés tout seuls."}</div>
+          ${pro || deja ? "" : `<div class="verrou-note">${ic("lock", 16)}<span>Le mode Points est disponible avec le pack Pro. Contactez NFC WORK pour passer au Pro.</span></div>`}</div>
+        ${MO.type === "visites" ? `<div class="carte" style="display:flex;flex-direction:column;gap:8px"><div class="kv"><span>Cadeau</span><b>${esc(P.recompense || "")}</b></div><div class="kv"><span>Après</span><b>${objectif(P)} ${esc(unite(P))}</b></div>
+            ${deja ? "" : `<button class="btn-clair" id="mo-obj" style="padding:10px">Modifier l’objectif et la récompense</button>`}</div>` : `
+        <div class="carte" style="display:flex;flex-direction:column;gap:12px"><h3>Calcul des points</h3>
+          ${champ("mo-dh", "1 point pour (DH)", MO.dhParPoint, "Arrondi vers le bas : 239 DH = 23 points avec 10 DH.")}
+          ${champ("mo-min", "Montant minimum d’une commande (DH)", MO.minMontant, "0 = pas de minimum.")}
+          ${champ("mo-pc", "Plafond par commande (DH)", MO.plafondCommande, "Contre les erreurs de saisie.")}
+          ${champ("mo-pj", "Plafond par jour et par client (DH)", MO.plafondJour, "")}</div>
+        <div class="carte" style="display:flex;flex-direction:column;gap:10px"><h3>Cadeaux (paliers)</h3>
+          ${MO.paliers.map((x, i) => `<div style="display:flex;gap:8px;align-items:center"><input data-pp="${i}" type="number" inputmode="numeric" min="1" value="${esc(x.points)}" aria-label="Points" style="width:92px;border:1px solid var(--bord);border-radius:12px;padding:11px;font-size:16px">
+            <input data-pc="${i}" maxlength="80" value="${esc(x.cadeau)}" placeholder="Cadeau" aria-label="Cadeau" style="flex:1;min-width:0;border:1px solid var(--bord);border-radius:12px;padding:11px;font-size:16px">
+            ${MO.paliers.length > 1 ? `<button class="lien danger" data-px="${i}" aria-label="Retirer ce palier">✕</button>` : ""}</div>`).join("")}
+          ${MO.paliers.length < 6 ? `<button class="lien" id="mo-add" style="align-self:flex-start">+ Ajouter un palier</button>` : ""}
+          <div class="muted" style="font-size:12.5px">Ex. 100 points = livraison offerte, 200 points = un menu. Le client voit « Encore 27 points pour votre cadeau » dans son Wallet.</div></div>
+        <div class="carte" style="display:flex;flex-direction:column;gap:10px"><h3>Bonus</h3>
+          ${champ("mo-anniv", "Anniversaire (points offerts le jour J)", MO.annivPoints, "0 = pas de bonus.")}
+          <div class="muted" style="font-size:12.5px">Parrainage : les récompenses se règlent dans Réglages → Parrainage (en points).</div></div>`}
+        <button class="btn-noir moyen" id="mo-ok">Enregistrer</button>
+      </div>${nav("reglages")}</div>`;
+    brancherAdmin();
+    const lire = () => { if (MO.type !== "montant") return; [["mo-dh", "dhParPoint"], ["mo-min", "minMontant"], ["mo-pc", "plafondCommande"], ["mo-pj", "plafondJour"], ["mo-anniv", "annivPoints"]].forEach(([id, k]) => { if ($("#" + id)) MO[k] = parseInt($("#" + id).value, 10) || 0; });
+      $$("[data-pp]").forEach(e => { MO.paliers[+e.dataset.pp].points = parseInt(e.value, 10) || 0; }); $$("[data-pc]").forEach(e => { MO.paliers[+e.dataset.pc].cadeau = e.value; }); };
+    $$("[data-mo]").forEach(b => (b.onclick = () => { if (b.disabled) return; lire(); MO.type = b.dataset.mo; ecranMode(); }));
+    if ($("#mo-obj")) $("#mo-obj").onclick = () => reglageProgramme();
+    if ($("#mo-add")) $("#mo-add").onclick = () => { lire(); const d = MO.paliers[MO.paliers.length - 1]; MO.paliers.push({ points: (d ? d.points : 0) + 100, cadeau: "" }); ecranMode(); };
+    $$("[data-px]").forEach(b => (b.onclick = () => { lire(); MO.paliers.splice(+b.dataset.px, 1); ecranMode(); }));
+    $("#mo-ok").onclick = async () => {
+      lire();
+      if (!(await pinGerant())) return;
+      const change = MO.type !== (deja ? "montant" : "visites"), champs = {};
+      if (change) champs.type = MO.type;
+      if (MO.type === "montant") {
+        const l = MO.paliers.filter(x => x.points > 0 || String(x.cadeau).trim());
+        if (!l.length || l.some(x => !(x.points > 0) || !String(x.cadeau).trim())) { toast("Chaque palier a un nombre de points et un cadeau.", true); return; }
+        Object.assign(champs, { dhParPoint: MO.dhParPoint, minMontant: MO.minMontant, plafondCommande: MO.plafondCommande, plafondJour: MO.plafondJour, annivPoints: MO.annivPoints, paliers: l.map(x => ({ points: x.points, cadeau: String(x.cadeau).trim() })) });
+      }
+      if (!Object.keys(champs).length) { toast("Rien à enregistrer."); return; }
+      if (change && cartes.length) {
+        const ex = cartes.find(x => (x.points || 0) > 0), v = ex ? ex.points : 7;
+        const ok = await confirmer(MO.type === "montant" ? "Passer en mode Points ?" : "Revenir au mode Visites ?",
+          MO.type === "montant" ? `Vos ${cartes.length} clients gardent leur solde : ${v} visite${v > 1 ? "s" : ""} devien${v > 1 ? "nent" : "t"} ${v} point${v > 1 ? "s" : ""}. Leurs cartes Wallet se mettent à jour toutes seules.`
+            : `Vos ${cartes.length} clients gardent leur solde : leurs points deviennent des visites. Leurs cartes Wallet se mettent à jour toutes seules.`, "Oui, changer");
+        if (!ok) return;
+        champs.confirmer = true;
+      }
+      try { await appel("kiffyReglages", { pid: P.id, champs }); toast(change ? (MO.type === "montant" ? "Mode Points activé" : "Mode Visites activé") : "Enregistré", true); MO = null; aller("#/reglages"); } catch (e) { erreur(e); }
+    };
+  }
+
   /* ================= PARRAINAGE ================= */
   // réglages par commerce (désactivé par défaut) + liste des parrainages (Cloud Function kiffyParrainage, la collection est fermée)
   const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
   const reglesParrain = p => { const n = (v, d, a, b) => { const x = parseInt(v, 10); return Number.isFinite(x) ? Math.min(b, Math.max(a, x)) : d; };
-    return { actif: p.parrainActif === true && parrainPermis(p), tampons: n(p.parrainTampons, 1, 1, 20), bonus: n(p.parrainBonus, 0, 0, 20), plafond: n(p.parrainPlafond, 5, 1, 100) }; };
+    return { actif: p.parrainActif === true && parrainPermis(p), tampons: n(p.parrainTampons, 1, 1, modePoints(p) ? 10000 : 20), bonus: n(p.parrainBonus, 0, 0, modePoints(p) ? 10000 : 20), plafond: n(p.parrainPlafond, 5, 1, 100) }; };
   let parrainages = null, parrainagesPid = "";
   async function ecranParrainage(rafraichi) {
     const R = reglesParrain(P), dateC = t => t ? new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "";
@@ -1105,8 +1219,8 @@
       if (!(await pinGerant())) return;
       const u = P.type === "montant" ? "points" : "tampons";
       const f = feuille(`<h2>Récompenses du parrainage</h2>
-        <label class="champ">${u.charAt(0).toUpperCase() + u.slice(1)} offerts au parrain<input id="pa-t" type="number" inputmode="numeric" min="1" max="20" value="${R.tampons}"></label>
-        <label class="champ">Bonus pour le filleul (à sa 1re visite, 0 = aucun)<input id="pa-b" type="number" inputmode="numeric" min="0" max="20" value="${R.bonus}"></label>
+        <label class="champ">${u.charAt(0).toUpperCase() + u.slice(1)} offerts au parrain<input id="pa-t" type="number" inputmode="numeric" min="1" max="${modePoints(P) ? 10000 : 20}" value="${R.tampons}"></label>
+        <label class="champ">Bonus pour le filleul (à sa 1re visite, 0 = aucun)<input id="pa-b" type="number" inputmode="numeric" min="0" max="${modePoints(P) ? 10000 : 20}" value="${R.bonus}"></label>
         <label class="champ">Plafond de parrainages récompensés, par parrain et par mois<input id="pa-p" type="number" inputmode="numeric" min="1" max="100" value="${R.plafond}"></label>
         <button class="btn-noir moyen" id="pa-ok">Enregistrer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
       $("#pa-ok", f).onclick = async () => {

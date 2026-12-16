@@ -1,7 +1,7 @@
 /* Kiffy — service worker (portée /kiffy/) : l'app s'ouvre même avec un réseau faible.
    Toujours le réseau d'abord (les nouveautés arrivent tout de suite), la copie en cache si hors ligne.
    Firebase / Google / le Worker Wallet ne passent jamais par ce cache. */
-const CACHE = "kiffy-v14";
+const CACHE = "kiffy-v15";
 const COQUE = ["./", "index.html", "kiffy.css?v=9", "kiffy-admin.js?v=9", "kiffy.js?v=9", "manifest.webmanifest", "icones/kiffy-192.png"];
 
 self.addEventListener("install", e => {

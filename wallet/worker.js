@@ -159,6 +159,17 @@ const amp = t => String(t).replace(/&/g, "&amp;");
 // le message que le client envoie (même texte sur la page /f/)
 const messageParrain = (p, lien) => `Je vous recommande ${String(p.nom || "ce commerce").trim()}. Voici votre carte de fidélité, à ajouter à votre Wallet en un instant :\n${lien}`;
 const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
+// 💯 mode Points (type « montant ») : paliers de cadeaux et prochain palier (mêmes règles que functions/points.js)
+const modePoints = p => p.type === "montant";
+const paliersDe = p => {
+  const l = (Array.isArray(p.paliers) ? p.paliers : []).map(x => ({ points: parseInt(x && x.points, 10) || 0, cadeau: String((x && x.cadeau) || "").trim().slice(0, 80) })).filter(x => x.points >= 1 && x.cadeau).sort((a, b) => a.points - b.points);
+  return l.length ? l : [{ points: Math.max(1, parseInt(p.objectif, 10) || 10), cadeau: String(p.recompense || "Une récompense").slice(0, 80) }];
+};
+const etatPoints = (p, pts) => {
+  const l = paliersDe(p), prochain = l.find(x => x.points > pts) || null, atteints = l.filter(x => x.points <= pts);
+  return { l, prochain, manque: prochain ? prochain.points - pts : 0, pret: atteints.length ? atteints[atteints.length - 1] : null, cible: (prochain || l[l.length - 1]).points };
+};
+const reglePoints = p => [`1 point pour ${Math.max(1, parseInt(p.dhParPoint, 10) || 10)} DH`, ...paliersDe(p).map(x => `${x.points} points = ${x.cadeau}`)].join("\n");
 // permis : « Autorisé » / « Bloqué » par NFC WORK, sinon pack Pro (même règle que les Functions)
 const packDe = p => { const k = p.kiffy || {}, ok = v => ["essentiel", "pro", "standard"].includes(v); return ok(p.pack) ? p.pack : ok(k.pack) ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
 const parrainPermis = p => p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro";
@@ -183,6 +194,14 @@ function classe(env, p, base) {
 }
 function objet(env, c, p) {
   const obj = Math.max(1, p.objectif || 10), pts = c.points || 0, u = unite(p), pa = parrain(c, p);
+  if (modePoints(p)) {   // mode Points : solde + « Encore 27 points pour votre cadeau »
+    const e = etatPoints(p, pts), o = objet(env, c, Object.assign({}, p, { type: "visites", objectif: e.cible, recompense: (e.prochain || e.pret || e.l[0]).cadeau }));
+    o.loyaltyPoints = { label: "Points", balance: { int: pts } };
+    o.secondaryLoyaltyPoints = { label: e.pret ? "Cadeau disponible" : "Prochain cadeau", balance: { string: e.pret ? `🎁 ${e.pret.cadeau}` : `Encore ${e.manque} points pour votre cadeau` } };
+    o.heroImage.contentDescription.defaultValue.value = `${pts} points`;
+    o.textModulesData[0] = { id: "recompense", header: "Vos cadeaux", body: reglePoints(p) + (e.prochain && e.pret ? `\nProchain : encore ${e.manque} points pour « ${e.prochain.cadeau} »` : "") };
+    return o;
+  }
   return {
     id: idObjet(env, c), classId: idClasse(env, p), state: "ACTIVE",
     accountId: (c.tel || c.id).replace(/\s/g, "").slice(-12), accountName: String(c.nom || "Client").slice(0, 60),
@@ -701,6 +720,7 @@ function dessiner(fond, obj, pts, tampons, photo, logo) {
   return { W, H, b };
 }
 async function bandeau(p, c, logoP) {
+  if (modePoints(p)) p = Object.assign({}, p, { objectif: etatPoints(p, c.points || 0).cible });
   const obj = Math.max(1, p.objectif || 10), pts = Math.min(obj, c.points || 0), tampons = p.type !== "montant" && obj <= 20;
   const f = await photoFond(p);
   if (logoP === undefined) logoP = await pngLogo(p);
@@ -723,6 +743,16 @@ async function jetonApple(env, serie) {
   return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(serie)))].map(hex).join("").slice(0, 40);
 }
 function passJson(env, c, p) {
+  if (modePoints(p)) {   // mode Points : solde de points, prochain cadeau, « Encore 27 points pour votre cadeau »
+    const pts = c.points || 0, e = etatPoints(p, pts), pj = passJson(env, c, Object.assign({}, p, { type: "visites", objectif: e.cible, recompense: (e.prochain || e.pret || e.l[0]).cadeau }));
+    const sc = pj.storeCard, nom = String(p.nom || "Votre carte").slice(0, 30);
+    sc.headerFields = [{ key: "points", label: "POINTS", value: pts, changeMessage: `${nom} : %@ points` }];
+    sc.secondaryFields[0] = { key: "recompense", label: e.prochain ? "PROCHAIN CADEAU" : "CADEAU", value: String((e.prochain || e.pret).cadeau).slice(0, 40) };
+    sc.auxiliaryFields = [e.pret ? { key: "reste", label: "BRAVO", value: `🎁 Cadeau disponible : ${String(e.pret.cadeau).slice(0, 30)}`, changeMessage: "%@" }
+      : { key: "reste", label: "IL VOUS MANQUE", value: `Encore ${e.manque} points pour votre cadeau`, changeMessage: "%@" }];
+    const r = sc.backFields.find(f => f.key === "regle"); if (r) { r.label = "Vos cadeaux"; r.value = reglePoints(p); }
+    return pj;
+  }
   const obj = Math.max(1, p.objectif || 10), pts = c.points || 0, u = unite(p), fond = rgb(couleur(p)), txt = clair(fond) ? [20, 20, 20] : [255, 255, 255];
   const lien = SITE + "/f/?c=" + c.id, pa = parrain(c, p);
   return {
