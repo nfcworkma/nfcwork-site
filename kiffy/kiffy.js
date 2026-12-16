@@ -32,7 +32,14 @@
   window.addEventListener("resize", montrerChamp);
   if (window.visualViewport) window.visualViewport.addEventListener("resize", montrerChamp);
 
-  if (!window.FIREBASE_CONFIG || !window.firebase) { app.innerHTML = '<div class="vide">Configuration manquante.</div>'; return; }
+  // Firebase pas chargé : presque toujours une absence de réseau au tout premier lancement → message clair, relance automatique
+  if (!window.FIREBASE_CONFIG || !window.firebase) {
+    app.innerHTML = `<div class="ecran"><div class="page" style="padding:60px 24px;gap:14px;text-align:center"><div style="font-family:var(--logo);font-weight:800;font-size:56px;color:#16C172">kiffy</div>
+      <div class="carte"><h3>Pas de connexion internet</h3><p class="muted" style="font-size:14px;margin:6px 0 0">Kiffy se relance tout seul dès que le réseau revient.</p></div>
+      <button class="btn-noir" onclick="location.reload()">Réessayer</button></div></div>`;
+    window.addEventListener("online", () => location.reload());
+    return;
+  }
   // tests en local : http://localhost:5500/kiffy/?emu → émulateurs Firebase (projet demo-kiffy, aucune vraie donnée)
   const EMU = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).has("emu");
   // sans authDomain : Firebase Auth ne charge plus l'iframe Google des connexions « popup / redirection » (Kiffy n'en a pas besoin).
@@ -139,6 +146,7 @@
   const NOMS_PACK = { essentiel: "Essentiel", pro: "Pro", standard: "Standard (ancien tarif)" };
   const packDe = p => { const k = (p && p.kiffy) || {}; return NOMS_PACK[p && p.pack] ? p.pack : NOMS_PACK[k.pack] ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
   // parrainage permis : « Autorisé » / « Bloqué » par NFC WORK, sinon selon le pack (Pro seulement)
+  const DANS_NAVIGATEUR = () => !NATIF && !(matchMedia("(display-mode: standalone)").matches || navigator.standalone === true);
   const ACCES_PARRAIN = { pack: "Selon le pack", autorise: "Autorisé", bloque: "Bloqué" };
   // 💯 mode Points (type « montant ») : mêmes règles que le serveur (functions/points.js)
   const modePoints = p => !!p && p.type === "montant";
@@ -237,7 +245,7 @@
   function ecranPanne(detail) {
     if (!$(".chargement")) return;
     app.innerHTML = `<div class="ecran"><div class="bienvenue-haut" style="height:240px"><div class="logo-kiffy" style="font-size:64px">kiffy</div></div>${S.vague}
-      <div class="page" style="padding:18px 24px"><div class="carte"><h3>Kiffy ne répond pas</h3><p class="muted" style="font-size:14px;margin:6px 0 0">${navigator.onLine ? "Le chargement prend trop de temps." : "Pas de connexion internet."} Touchez « Réessayer ».</p>${detail ? `<p class="muted" style="font-size:11px;margin:8px 0 0">${esc(String(detail).slice(0, 140))}</p>` : ""}</div>
+      <div class="page" style="padding:18px 24px"><div class="carte"><h3>Kiffy ne répond pas</h3><p class="muted" style="font-size:14px;margin:6px 0 0">${navigator.onLine ? "Le chargement prend trop de temps. Touchez « Réessayer »." : "Pas de connexion internet. Kiffy se relance tout seul dès que le réseau revient."}</p>${detail ? `<p class="muted" style="font-size:11px;margin:8px 0 0">${esc(String(detail).slice(0, 140))}</p>` : ""}</div>
       <button class="btn-noir" id="rp-re">Réessayer</button><button class="btn-clair" id="rp-raz" style="padding:12px">Vider le cache et réessayer</button></div></div>`;
     $("#rp-re").onclick = () => location.reload();
     $("#rp-raz").onclick = async () => {
@@ -245,7 +253,9 @@
       location.replace(location.pathname + "?v=" + Date.now() + location.hash);
     };
   }
-  setTimeout(() => ecranPanne(), 12000);
+  setTimeout(() => ecranPanne(), navigator.onLine ? 12000 : 1500);   // sans réseau : le message tout de suite
+  // le réseau revient pendant le message « Pas de connexion internet » : on relance tout seul
+  window.addEventListener("online", () => { if ($("#rp-re")) location.reload(); });
   window.addEventListener("error", e => ecranPanne(e.message));
   window.addEventListener("unhandledrejection", e => ecranPanne(e.reason && (e.reason.message || e.reason.code)));
   let essaiSilencieux = false;
@@ -389,6 +399,7 @@
         <p class="err" id="cx-e"></p>
         <button class="btn-noir" style="border-radius:18px;padding:16px;font-size:16px">Se connecter</button>
         <button type="button" class="lien" id="cx-o" style="align-self:center">Mot de passe oublié ?</button>
+        ${DANS_NAVIGATEUR() ? `<a class="lien" href="installer.html" style="align-self:center;font-size:13.5px">Installer Kiffy sur ce téléphone</a>` : ""}
         <div class="petit" style="font-size:12px">Kiffy · propulsé par NFC WORK</div>
       </form></div>`;
     $("#cx").onsubmit = async e => {
@@ -1010,6 +1021,7 @@
           ${opt("r-emp", ic("lock"), "Mode employé", "")}</div>
         <div class="carte menu"><div class="sect">COMPTE</div>
           ${NATIF && !vueAdmin ? opt("r-face", ic("face-id"), "Face ID", faceOk() ? "activé" : "désactivé") : ""}
+          ${DANS_NAVIGATEUR() ? opt("r-inst", ic("device-mobile"), "Installer Kiffy sur ce téléphone", "") : ""}
           ${opt("r-plaque", ic("qrcode"), "Ma plaque Kiffy", P.plaque || "")}
           ${opt("r-lien", ic("link"), "Lien d’inscription des clients", "")}
           ${WHATSAPP ? opt("r-aide", ic("whatsapp"), "Aide NFC WORK (WhatsApp)", "") : ""}
@@ -1029,6 +1041,7 @@
       else if (await proposerFaceId(true)) ecranReglages(true);
     };
     $("#r-equipe").onclick = () => aller("#/equipe");
+    if ($("#r-inst")) $("#r-inst").onclick = () => { location.href = "installer.html"; };
     $("#r-emp").onclick = () => actifs().some(e => pins[e.id]) ? verrouiller() : toast("Ajoutez d’abord un employé avec son code.", true);
     const plaque = P.plaque || "";
     $("#r-plaque").onclick = () => feuille(`<h2>Ma plaque Kiffy</h2><p class="muted" style="margin:0;font-size:14px">${plaque ? `Votre plaque : <b>${esc(plaque)}</b>. Les clients la scannent ou l’approchent pour créer leur carte.` : "Aucune plaque liée pour l’instant. NFC WORK la lie à votre commerce lors de l’installation."}</p><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);

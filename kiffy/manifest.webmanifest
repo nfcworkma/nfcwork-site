@@ -10,8 +10,54 @@
   "background_color": "#16C172",
   "theme_color": "#16C172",
   "icons": [
-    { "src": "icones/kiffy-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icones/kiffy-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icones/kiffy-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icones/kiffy-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icones/kiffy-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icones/kiffy-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "/kiffy/",
+  "prefer_related_applications": false,
+  "categories": [
+    "business",
+    "productivity"
+  ],
+  "shortcuts": [
+    {
+      "name": "Scanner une carte",
+      "short_name": "Scanner",
+      "url": "/kiffy/#/scanner",
+      "icons": [
+        {
+          "src": "icones/kiffy-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Clients",
+      "url": "/kiffy/#/clients",
+      "icons": [
+        {
+          "src": "icones/kiffy-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

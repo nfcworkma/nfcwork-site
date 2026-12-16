@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<script>if(location.protocol==="http:"&&/nfcwork\.ma$/.test(location.hostname))location.replace("https:"+location.href.slice(5))</script>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Installer Kiffy · NFC WORK</title>
+<meta name="description" content="Installez Kiffy, l'app des commerçants NFC WORK, sur votre téléphone Android ou iPhone.">
+<meta name="theme-color" content="#16C172">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icones/kiffy-192.png">
+<link rel="apple-touch-icon" href="icones/kiffy-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* Installer Kiffy : bouton « Installer » (Android Chrome), App Store ou Safari (iPhone), pas à pas illustré */
+:root{--vert:#16C172;--noir:#0A0A0A;--fond:#F4F7F5;--gris:#59645D;--ligne:#E3E9E5;--menthe:#E6F8EE}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:var(--fond);color:var(--noir);line-height:1.5;-webkit-font-smoothing:antialiased}
+main{max-width:520px;margin:0 auto;padding:calc(24px + env(safe-area-inset-top)) 18px calc(40px + env(safe-area-inset-bottom))}
+.haut{display:flex;align-items:center;gap:12px}.haut img{width:56px;height:56px;border-radius:14px}
+.mot{font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:30px;letter-spacing:-.04em;line-height:1}.haut small{display:block;color:var(--gris);font-size:13px}
+h1{font-family:"Bricolage Grotesque",sans-serif;font-size:30px;line-height:1.1;letter-spacing:-.02em;margin:26px 0 8px}
+p{margin:0;color:var(--gris)}
+.carte{background:#fff;border:1px solid var(--ligne);border-radius:22px;padding:20px;margin-top:18px}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:54px;border-radius:16px;border:0;font:inherit;font-weight:700;font-size:17px;text-decoration:none;cursor:pointer}
+.vert{background:var(--vert);color:var(--noir)}.noir{background:var(--noir);color:#fff}.clair{background:var(--fond);color:var(--noir);border:1px solid var(--ligne)}
+.onglets{display:flex;gap:6px;background:#fff;border:1px solid var(--ligne);border-radius:999px;padding:5px;margin-top:22px}
+.onglets button{flex:1;border:0;background:none;font:inherit;font-weight:600;padding:10px;border-radius:999px;cursor:pointer;color:var(--gris)}
+.onglets button[aria-selected=true]{background:var(--noir);color:#fff}
+ol{list-style:none;padding:0;margin:0;display:grid;gap:14px}
+li{display:flex;gap:14px;align-items:center}
+.num{flex:none;width:30px;height:30px;border-radius:50%;background:var(--menthe);color:#0A3D24;font-weight:700;display:grid;place-items:center}
+.ill{flex:none;width:62px;height:62px;border-radius:14px;background:var(--fond);border:1px solid var(--ligne);display:grid;place-items:center}
+.ill svg{width:30px;height:30px}
+li b{display:block}li span.t{flex:1;font-size:15px}li small{color:var(--gris)}
+.ok{background:var(--menthe);border-color:#BDEBD1}
+.qr{width:170px;margin:12px auto 0;background:#fff;padding:8px;border-radius:12px;border:1px solid var(--ligne)}.qr svg{display:block;width:100%}
+.note{font-size:13px;color:var(--gris);margin-top:12px}
+.pied{text-align:center;font-size:12px;color:#8A938E;margin-top:28px}
+</style>
+</head>
+<body>
+<main>
+  <div class="haut"><img src="icones/kiffy-192.png" alt=""><div><span class="mot">kiffy</span><small>by NFC WORK · l’app du commerçant</small></div></div>
+  <h1>Installer Kiffy sur votre téléphone</h1>
+  <p>Kiffy s’ouvre alors comme une vraie app : en plein écran, depuis son icône, sans passer par le navigateur.</p>
+
+  <div class="carte ok" id="deja" hidden><b>Kiffy est déjà installé sur ce téléphone.</b><p style="margin:6px 0 14px">Ouvrez-le depuis son icône sur l’écran d’accueil.</p><a class="btn noir" href="./">Ouvrir Kiffy</a></div>
+  <div class="carte" id="bouton" hidden><b>Votre téléphone peut installer Kiffy en un geste.</b><p style="margin:6px 0 14px">Touchez le bouton, puis « Installer ».</p><button class="btn vert" id="installer" type="button">Installer Kiffy</button></div>
+  <div class="carte ok" id="installe" hidden><b>C’est installé ✅</b><p style="margin:6px 0 14px">Retrouvez Kiffy sur votre écran d’accueil.</p><a class="btn noir" href="./">Ouvrir Kiffy</a></div>
+  <div class="carte" id="ordi" hidden><b>Ouvrez cette page sur votre téléphone</b><p style="margin:6px 0 0">Scannez ce code avec l’appareil photo du téléphone.</p><div class="qr" id="qr"></div></div>
+
+  <div class="onglets" role="tablist" aria-label="Type de téléphone">
+    <button role="tab" id="o-android" aria-selected="true" aria-controls="p-android">Android</button>
+    <button role="tab" id="o-iphone" aria-selected="false" aria-controls="p-iphone">iPhone</button>
+  </div>
+
+  <section class="carte" id="p-android" role="tabpanel" aria-labelledby="o-android">
+    <ol>
+      <li><span class="num">1</span><span class="t"><b>Ouvrez cette page dans Chrome</b><small>nfcwork.ma/kiffy/installer.html</small></span><span class="ill"><svg viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.2M9 13.8 4.9 6.6M15 13.8l-4.1 7.1"/></svg></span></li>
+      <li><span class="num">2</span><span class="t"><b>Touchez les 3 points ⋮</b><small>en haut à droite</small></span><span class="ill"><svg viewBox="0 0 24 24" fill="#0A0A0A"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></span></li>
+      <li><span class="num">3</span><span class="t"><b>« Installer l’application »</b><small>ou « Ajouter à l’écran d’accueil »</small></span><span class="ill"><svg viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="1.8" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 8v7M9 12l3 3 3-3"/></svg></span></li>
+      <li><span class="num">4</span><span class="t"><b>Confirmez « Installer »</b><small>l’icône Kiffy apparaît sur l’écran d’accueil</small></span><span class="ill"><img src="icones/kiffy-192.png" alt="" style="width:40px;height:40px;border-radius:10px"></span></li>
+    </ol>
+  </section>
+
+  <section class="carte" id="p-iphone" role="tabpanel" aria-labelledby="o-iphone" hidden>
+    <b>Le plus simple : l’app Kiffy sur l’App Store</b>
+    <p style="margin:6px 0 14px">Face ID, notifications et scanner natif.</p>
+    <a class="btn noir" href="https://apps.apple.com/app/kiffy/id6838915375" target="_blank" rel="noopener">Télécharger sur l’App Store</a>
+    <p class="note" style="margin:18px 0 12px"><b style="color:var(--noir)">Ou sans l’App Store, avec Safari :</b></p>
+    <ol>
+      <li><span class="num">1</span><span class="t"><b>Ouvrez cette page dans Safari</b><small>nfcwork.ma/kiffy/installer.html</small></span><span class="ill"><svg viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg></span></li>
+      <li><span class="num">2</span><span class="t"><b>Touchez « Partager »</b><small>le carré avec une flèche, en bas</small></span><span class="ill"><svg viewBox="0 0 24 24" fill="none" stroke="#0A84FF" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M8 10H6.5A1.5 1.5 0 0 0 5 11.5v8A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8A1.5 1.5 0 0 0 17.5 10H16"/></svg></span></li>
+      <li><span class="num">3</span><span class="t"><b>« Sur l’écran d’accueil »</b><small>faites défiler la liste si besoin</small></span><span class="ill"><svg viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7M8.5 12h7"/></svg></span></li>
+      <li><span class="num">4</span><span class="t"><b>Touchez « Ajouter »</b><small>en haut à droite</small></span><span class="ill"><img src="icones/kiffy-192.png" alt="" style="width:40px;height:40px;border-radius:10px"></span></li>
+    </ol>
+  </section>
+  <p class="pied">Kiffy by NFC WORK</p>
+</main>
+<script src="../assets/js/qrgen.js"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = s => document.querySelector(s);
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const android = /Android/i.test(ua), mobile = ios || android || matchMedia("(pointer: coarse)").matches;
+  const installe = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const onglet = k => { ["android", "iphone"].forEach(x => { const on = x === k; $("#o-" + x).setAttribute("aria-selected", String(on)); $("#p-" + x).hidden = !on; }); };
+  $("#o-android").onclick = () => onglet("android"); $("#o-iphone").onclick = () => onglet("iphone");
+  onglet(ios ? "iphone" : "android");
+  if (installe) $("#deja").hidden = false;
+  if (!mobile) { $("#ordi").hidden = false; if (window.QRGEN) $("#qr").innerHTML = window.QRGEN.svg(location.origin + location.pathname, { ecl: "M", marge: 1 }); }
+  // Android (Chrome, Edge, Samsung Internet) : le vrai bouton « Installer » quand le navigateur le permet
+  let invite = null;
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); invite = e; if (!installe) $("#bouton").hidden = false; });
+  $("#installer").onclick = async () => { if (!invite) return; invite.prompt(); const r = await invite.userChoice.catch(() => null); invite = null; $("#bouton").hidden = true; if (r && r.outcome === "accepted") $("#installe").hidden = false; };
+  window.addEventListener("appinstalled", () => { $("#bouton").hidden = true; $("#installe").hidden = false; });
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+})();
+</script>
+</body>
+</html>
