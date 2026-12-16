@@ -14,8 +14,12 @@
 const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";   // sans 0/O, 1/I/L
 const LIMITES = { parrainTampons: [1, 20], parrainBonus: [0, 20], parrainPlafond: [1, 100] };
 const DEFAUTS = { parrainTampons: 1, parrainBonus: 0, parrainPlafond: 5 };
+// parrainage permis : « Autorisé » / « Bloqué » par NFC WORK (parrainAcces), sinon selon le pack : Pro seulement
+// (pack choisi dans la fiche, sinon celui de l'abonnement ; ancien tarif = « standard », comme l'Essentiel)
+const packDe = p => { const k = (p && p.kiffy) || {}, ok = v => ["essentiel", "pro", "standard"].includes(v); return ok(p && p.pack) ? p.pack : ok(k.pack) ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
+const parrainPermis = p => !!p && (p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro");
 const borne = (k, v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(LIMITES[k][1], Math.max(LIMITES[k][0], n)) : DEFAUTS[k]; };
-const reglesParrain = p => ({ actif: !!p && p.parrainActif === true, tampons: borne("parrainTampons", p && p.parrainTampons),
+const reglesParrain = p => ({ actif: !!p && p.parrainActif === true && parrainPermis(p), tampons: borne("parrainTampons", p && p.parrainTampons),
   bonus: borne("parrainBonus", p && p.parrainBonus), plafond: borne("parrainPlafond", p && p.parrainPlafond) });
 const codeOk = c => /^[A-Z2-9]{6}$/.test(String(c || "")) && [...c].every(x => ALPHA.includes(x));
 const appareilOk = a => /^[A-Za-z0-9_-]{12,64}$/.test(String(a || ""));
@@ -147,4 +151,6 @@ module.exports = ({ db, FieldValue, Timestamp, mois, aleatoire }) => {
   return { reglesParrain, codeOk, attribuerCode, codesCommerce, noterAppareil, declarer, premierTampon, valider, liste, LIMITES, DEFAUTS };
 };
 module.exports.reglesParrain = reglesParrain;
+module.exports.parrainPermis = parrainPermis;
+module.exports.packDe = packDe;
 module.exports.LIMITES = LIMITES;

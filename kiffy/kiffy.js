@@ -134,6 +134,13 @@
   // offre fin d'année : 149 DH une fois (plaque, stickers, installation, décembre offert), abonnement à partir de janvier 2027
   const OFFRE_FIN_ANNEE = { prix: 149, jusqua: "2026-12-31", debutAbo: "202701", plaqueSupp: 149 };
   const offreDispo = () => jourPlus(0) <= OFFRE_FIN_ANNEE.jusqua;
+  // pack du commerce (fonctions) : choisi par NFC WORK dans la fiche (champ « pack »), sinon celui de l'abonnement ;
+  // ancien tarif (« standard » / « offre ») = « Standard », mêmes fonctions que l'Essentiel ; vide = pas d'abonnement Kiffy
+  const NOMS_PACK = { essentiel: "Essentiel", pro: "Pro", standard: "Standard (ancien tarif)" };
+  const packDe = p => { const k = (p && p.kiffy) || {}; return NOMS_PACK[p && p.pack] ? p.pack : NOMS_PACK[k.pack] ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
+  // parrainage permis : « Autorisé » / « Bloqué » par NFC WORK, sinon selon le pack (Pro seulement)
+  const ACCES_PARRAIN = { pack: "Selon le pack", autorise: "Autorisé", bloque: "Bloqué" };
+  const parrainPermis = p => p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro";
   const moisEntre = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(4) - +a.slice(4));
 
   /* ---------------- outils ---------------- */
@@ -946,7 +953,7 @@
         <div class="carte menu"><div class="sect">CE QUE VOUS POUVEZ CHANGER</div>
           ${opt("r-prog", ic("target"), "Objectif et récompense", `${objectif(P)} ${unite(P)}`)}
           ${opt("r-anniv", ic("cake"), "Anniversaires", P.cadeauAnniv || "")}
-          ${opt("r-parrain", ic("user-plus"), "Parrainage", P.parrainActif === true ? "activé" : "désactivé")}</div>
+          ${opt("r-parrain", ic("user-plus"), "Parrainage", !parrainPermis(P) ? "Pro" : P.parrainActif === true ? "activé" : "désactivé")}</div>
         <div class="carte menu"><div class="sect" style="display:flex;align-items:center;gap:6px">${ic("lock", 14)} DESIGN DE LA CARTE · NFC WORK</div>
           ${opt("r-design", ic("palette"), "Logo, couleur, photo, nom", "")}
           ${opt("r-lieu", ic("map-pin"), "Adresses et liens", nbLieux ? `${nbLieux} lieu${nbLieux > 1 ? "x" : ""}` : "")}
@@ -1059,7 +1066,7 @@
   // réglages par commerce (désactivé par défaut) + liste des parrainages (Cloud Function kiffyParrainage, la collection est fermée)
   const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
   const reglesParrain = p => { const n = (v, d, a, b) => { const x = parseInt(v, 10); return Number.isFinite(x) ? Math.min(b, Math.max(a, x)) : d; };
-    return { actif: p.parrainActif === true, tampons: n(p.parrainTampons, 1, 1, 20), bonus: n(p.parrainBonus, 0, 0, 20), plafond: n(p.parrainPlafond, 5, 1, 100) }; };
+    return { actif: p.parrainActif === true && parrainPermis(p), tampons: n(p.parrainTampons, 1, 1, 20), bonus: n(p.parrainBonus, 0, 0, 20), plafond: n(p.parrainPlafond, 5, 1, 100) }; };
   let parrainages = null, parrainagesPid = "";
   async function ecranParrainage(rafraichi) {
     const R = reglesParrain(P), dateC = t => t ? new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "";
@@ -1072,11 +1079,13 @@
       <div class="barre"><a class="retour" href="#/reglages" aria-label="Retour">${S.retour()}</a><span class="t">Parrainage</span>${ic("user-plus", 20)}</div>
       <div class="page">
         <div class="carte" style="display:flex;flex-direction:column;gap:10px">
-          <div class="kv"><b style="font-size:15px">Parrainage ${R.actif ? "activé" : "désactivé"}</b><button class="inter${R.actif ? " on" : ""}" id="pa-on" aria-label="Activer le parrainage"></button></div>
+          ${parrainPermis(P) ? `<div class="kv"><b style="font-size:15px">Parrainage ${R.actif ? "activé" : "désactivé"}</b><button class="inter${R.actif ? " on" : ""}" id="pa-on" aria-label="Activer le parrainage"></button></div>`
+            : `<div class="kv"><b style="font-size:15px;display:flex;align-items:center;gap:6px">${ic("lock", 16)} Parrainage</b><span class="tag noir">Pro</span></div>
+            <div class="verrou-note">${ic("lock", 16)}<span>${P.parrainAcces === "bloque" && packDe(P) === "pro" ? "Parrainage désactivé par NFC WORK. Contactez NFC WORK." : "Disponible avec le pack Pro. Contactez NFC WORK pour passer au Pro."}</span></div>`}
           <div class="kv"><span class="muted">Cartes de ce commerce</span><b>${cartes.length}</b></div>
           <div class="muted" style="font-size:13px">Chaque client reçoit son lien dans sa carte Wallet. Quand un ami crée sa carte avec ce lien, le parrain gagne ses ${esc(P.type === "montant" ? "points" : "tampons")} à la <b>1re visite</b> de l’ami (validée par vous).</div></div>
         <div class="carte" style="display:flex;flex-direction:column;gap:10px">
-          <div style="display:flex;justify-content:space-between;align-items:center"><h3>Récompenses</h3><button class="lien" id="pa-mod">Modifier</button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center"><h3>Récompenses</h3>${parrainPermis(P) ? '<button class="lien" id="pa-mod">Modifier</button>' : ""}</div>
           <div class="kv"><span>Offert au parrain</span><b>${esc(nbTampons(P, R.tampons))}</b></div>
           <div class="kv"><span>Bonus pour le filleul</span><b>${R.bonus ? esc(nbTampons(P, R.bonus)) : "aucun"}</b></div>
           <div class="kv"><span>Plafond par parrain et par mois</span><b>${R.plafond}</b></div></div>
@@ -1087,11 +1096,12 @@
         <div class="petit">Un client ne peut pas se parrainer lui-même, un ami n’est parrainé qu’une fois, et seulement s’il n’avait pas de carte ici.</div>
       </div>${nav("reglages")}</div>`;
     brancherAdmin();
-    $("#pa-on").onclick = async () => {
+    if ($("#pa-on")) $("#pa-on").onclick = async () => {
       if (!(await pinGerant())) return;
       try { await appel("kiffyReglages", { pid: P.id, champs: { parrainActif: !R.actif } }); toast(!R.actif ? "Parrainage activé : les cartes Wallet se mettent à jour" : "Parrainage désactivé", true); } catch (e) { erreur(e); }
     };
-    $("#pa-mod").onclick = async () => {
+    if ($("#pa-mod")) $("#pa-mod").onclick = async () => {
+      if (!parrainPermis(P)) { toast("Disponible avec le pack Pro.", true); return; }
       if (!(await pinGerant())) return;
       const u = P.type === "montant" ? "points" : "tampons";
       const f = feuille(`<h2>Récompenses du parrainage</h2>
@@ -1210,7 +1220,7 @@
     const k = moisCle(), debut = moisCle(ms(p.kiffy.cree) || ms(p.createdAt) || Date.now());
     if (p.kiffy.prochaine && k < moisCle(new Date(p.kiffy.prochaine + "T12:00:00"))) return null;
     if (p.essai && p.expire && p.expire >= jourPlus(0)) return null;
-    if (p.kiffy.pack) {
+    if (p.kiffy.formule === "pack") {
       const per = PERIODES_KIFFY[p.kiffy.periode] || PERIODES_KIFFY.mois, d0 = p.kiffy.debutAbo || debut;
       if (k < d0 || moisEntre(d0, k) % per.n) return null;
       return { id: `${p.id}-${k}`, data: { pid: p.id, mois: k, libelle: per.n > 1 ? `${nomMois(k)} · ${PACKS_KIFFY[p.kiffy.pack] ? PACKS_KIFFY[p.kiffy.pack].nom : ""} ${per.nom}` : nomMois(k),
@@ -1287,6 +1297,9 @@
           ${paies.length ? paies.slice(0, 8).map(x => `<button class="paie" data-pa="${esc(x.id)}" style="width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left;color:inherit"><span>${esc(x.libelle || x.mois)} · ${x.montant} DH${x.mode ? " · " + esc(x.mode) : ""}</span>${x.annule ? `<b style="color:#8A938E">Annulé</b>` : x.paye ? `<b class="ok">Payé ${S.coche(13, "#0E8A51")}</b>` : `<b class="ko">À payer</b>`}</button>`).join("") : `<div class="vide" style="padding:10px 0">${p.kiffy ? "Aucun paiement." : "Commerce créé dans l’Espace (pas d’abonnement Kiffy)."}</div>`}
           ${p.kiffy ? `<button class="btn-clair" id="a-abo" style="padding:10px;margin-top:10px">${ic("pencil", 16)} Modifier l’abonnement</button>` : ""}
           ${du ? `<div class="actions-g" style="margin-top:10px"><button class="btn-noir moyen" id="enc">Encaisser ${du.montant} DH</button><button class="btn-clair" id="rap">${ic("bell", 16)} Rappeler</button></div>` : ""}</div>
+        <div class="carte menu"><div class="sect">OFFRE</div>
+          ${opt("a-pack", ic("star"), "Pack", NOMS_PACK[packDe(p)] || "aucun")}
+          ${opt("a-parr", ic("user-plus"), "Parrainage", `${ACCES_PARRAIN[p.parrainAcces] || ACCES_PARRAIN.pack} · ${parrainPermis(p) ? (p.parrainActif === true ? "activé" : "permis") : "non autorisé"}`)}</div>
         <div class="carte menu"><div class="sect">CARTE ET CLIENTS</div>
           ${opt("a-mod", ic("palette"), "Modifier tout le design de la carte", "")}
           ${opt("a-voir", ic("eye"), "Voir comme le gérant", "")}
@@ -1306,6 +1319,19 @@
     brancherNavAdmin();
     const recharger = async () => { progsAdmin = []; await chargerAdmin(true).catch(erreur); adminCommerce(pid); };
     $("#a-mod").onclick = () => aller("#/admin/modifier/" + encodeURIComponent(pid));
+    // choix du pack et de l'accès au parrainage : n'ouvre aucune facture (la facturation suit l'abonnement)
+    const choix = (titre, aide, options, actuel, enregistrer) => {
+      const f = feuille(`<h2>${esc(titre)}</h2><p class="muted" style="margin:0;font-size:13.5px">${esc(aide)}</p>
+        <div class="carte liste">${options.map(([v, l, d]) => `<button class="ligne" data-v="${esc(v)}"><span class="txt"><b>${esc(l)}</b>${d ? `<span>${esc(d)}</span>` : ""}</span>${v === actuel ? S.coche(18, "#16C172") : ""}</button>`).join("")}</div>
+        <button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      $$("[data-v]", f).forEach(b => (b.onclick = async () => { try { await enregistrer(b.dataset.v); f.remove(); toast("Enregistré"); recharger(); } catch (e) { erreur(e); } }));
+    };
+    $("#a-pack").onclick = () => choix("Pack du commerce", "Donne les fonctions du commerce (le parrainage est réservé au Pro). Le tarif et les factures ne changent pas.",
+      [["essentiel", "Essentiel", ""], ["pro", "Pro", "Parrainage inclus"], ["standard", "Standard (ancien tarif)", "Fonctions de l’Essentiel"], ["", "Selon l’abonnement", "Aucun choix manuel"]], NOMS_PACK[p.pack] ? p.pack : "",
+      async v => { await db.doc("fidProgrammes/" + pid).update({ pack: v ? v : FV.delete(), maj: FV.serverTimestamp() }); journal("pack", `Pack : ${NOMS_PACK[v] || "selon l’abonnement"}`, p); });
+    $("#a-parr").onclick = () => choix("Parrainage", "Selon le pack : permis seulement en Pro. Autorisé : offert à ce commerce. Bloqué : coupé, même en Pro.",
+      [["pack", "Selon le pack", "Pro : oui · Essentiel et Standard : non"], ["autorise", "Autorisé", "Même sans le pack Pro"], ["bloque", "Bloqué", "Même en Pro"]], p.parrainAcces || "pack",
+      async v => { await db.doc("fidProgrammes/" + pid).update({ parrainAcces: v === "pack" ? FV.delete() : v, maj: FV.serverTimestamp() }); journal("parrainage", `Accès au parrainage : ${ACCES_PARRAIN[v]}`, p); });
     $("#a-voir").onclick = () => { if (!p.ownerEmail) { toast("Ajoutez d’abord l’e-mail du gérant."); return; } location.hash = "#/voir/" + encodeURIComponent(pid); };
     $("#a-cli").onclick = () => aller("#/admin/clients/" + encodeURIComponent(pid));
     $("#a-msg").onclick = () => ADM && ADM.messageClients(p);
@@ -1515,7 +1541,7 @@
       fond: ex ? ex.fondMetier || "" : "", fondPerso: fp0 && fp0.png ? { png: fp0.png, jpg: fp0.jpg || "", deja: true } : null, type: ex && ex.type === "montant" ? "montant" : "visites", objectif: ex ? objectif(ex) : 10, rec: ex ? ex.recompense || "" : "", unite: ex ? ex.unite || "" : "",
       on: { wallet: k0.wallet !== false, anniv: ex ? ex.annivAuto !== false : true, relance: k0.relance !== false, avis: ex ? !!ex.lienAvis : false, employes: ex ? !!ex.employes : true, proche: ex ? !!(ex.lieux && ex.lieux.length) : true, promo: k0.promo !== false, essai: ex ? !!ex.essai : false },
       lienAvis: ex ? ex.lienAvis || "" : "", lieux: ex && Array.isArray(ex.lieux) ? ex.lieux : [], formule: k0.formule || "standard",
-      ancien: !!(ex && ex.kiffy && !k0.pack), pack: k0.pack || "pro", periode: k0.periode || "mois", offre: ex ? !!k0.offreFinAnnee : offreDispo()
+      ancien: !!(ex && ex.kiffy && k0.formule !== "pack"), pack: PACKS_KIFFY[k0.pack] ? k0.pack : "pro", periode: k0.periode || "mois", offre: ex ? !!k0.offreFinAnnee : offreDispo()
     };
     if (!s.rec) s.rec = METIERS[s.metier].rec;
     if (!s.unite) s.unite = s.type === "montant" ? "points" : METIERS[s.metier].u;
@@ -1631,9 +1657,10 @@
         kiffy: { wallet: s.on.wallet, relance: s.on.relance, promo: s.on.promo,
           ...(s.ancien ? { formule: s.formule, installation: k0.installation != null ? k0.installation : (s.formule === "offre" ? TARIF.offre : TARIF.installation), mensuel: k0.mensuel != null ? k0.mensuel : TARIF.mensuel }
             : { formule: "pack", pack: s.pack, periode: s.periode, prix: PACKS_KIFFY[s.pack][s.periode], mensuel: PACKS_KIFFY[s.pack].mois,
-                ...(ex && k0.pack ? {} : { offreFinAnnee: !!s.offre, installation: s.offre ? OFFRE_FIN_ANNEE.prix : 0, debutAbo: s.offre ? OFFRE_FIN_ANNEE.debutAbo : moisCle() }) }), ...(ex && ex.kiffy && ex.kiffy.cree ? {} : { cree: FV.serverTimestamp() }) },
+                ...(ex && k0.formule === "pack" ? {} : { offreFinAnnee: !!s.offre, installation: s.offre ? OFFRE_FIN_ANNEE.prix : 0, debutAbo: s.offre ? OFFRE_FIN_ANNEE.debutAbo : moisCle() }) }), ...(ex && ex.kiffy && ex.kiffy.cree ? {} : { cree: FV.serverTimestamp() }) },
         maj: FV.serverTimestamp()
       };
+      if (!s.ancien) data.pack = s.pack;   // nouvel abonnement : le pack choisi donne ses fonctions (modifiable ensuite dans la fiche)
       // Apple Wallet n'accepte que le PNG : logoPng toujours fabriqué à partir du logo (comme l'Espace)
       if (data.logoData && !/^data:image\/png;base64,/.test(data.logoPng || "")) { try { const bl = await (await fetch(data.logoData)).blob(); data.logoPng = (await lireLogo(new File([bl], "logo", { type: bl.type }))).png; } catch (x) {} }
       if (!data.logoData) data.logoPng = "";
@@ -1671,7 +1698,7 @@
   const K = {
     $, $$, esc, app, db, auth, FV, TS, ic, S, toast, erreur, ms, moisCle, moisPlus, nomMois, jourPlus, ilya, quand, dateCourte, initiale, prenom, masque, rid,
     feuille, confirmer, aller, appel, logoHTML, clair, nomMetier, objectif, unite, statut, impayes, etat, navAdmin, brancherNavAdmin, chargerAdmin, journal, fichier, csv, chargerJs,
-    SITE, WHATSAPP, WALLET, APPLE_WS, TARIF, PACKS_KIFFY, PERIODES_KIFFY, OFFRE_FIN_ANNEE, moisEntre, NATIF, PRIX,
+    SITE, WHATSAPP, WALLET, APPLE_WS, TARIF, NOMS_PACK, packDe, parrainPermis, PACKS_KIFFY, PERIODES_KIFFY, OFFRE_FIN_ANNEE, moisEntre, NATIF, PRIX,
     get user() { return user; }, get progs() { return progsAdmin; }, get archives() { return progsArchives; }, get cartes() { return cartesTout; }, get paiements() { return paiementsAdmin; },
     faceAdmin: { dispo: () => !!FN(), actif: () => faceOk(), activer: () => proposerFaceId(true), desactiver: () => { lsSet("kiffy-face-admin", null); lsSet("kiffy-face-admin-non", "1"); } },
     nouveauCodeAdmin: async () => { await db.doc("kiffyAdmin/securite").delete(); ssSet("kiffy-admin-ok", null); route(); },

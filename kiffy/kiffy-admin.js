@@ -105,7 +105,7 @@ window.KiffyAdminModule = function (K) {
     if (p.essai && p.expire && p.expire >= auj()) return "fin d’essai le " + jour(p.expire);
     const imp = K.impayes(p.id); if (imp.length) return "en retard : " + imp.map(x => x.libelle || x.mois).join(", ");
     if (!p.kiffy) return "";
-    if (p.kiffy.pack) {   // nouveaux abonnements : pack Essentiel / Pro, par période
+    if (p.kiffy.formule === "pack") {   // nouveaux abonnements : pack Essentiel / Pro, par période
       const per = K.PERIODES_KIFFY[p.kiffy.periode] || K.PERIODES_KIFFY.mois, d0 = p.kiffy.debutAbo || moisCle(ms(p.kiffy.cree) || Date.now());
       const prix = p.kiffy.prix != null ? p.kiffy.prix : (K.PACKS_KIFFY[p.kiffy.pack] || K.PACKS_KIFFY.pro)[p.kiffy.periode || "mois"];
       const nom = `${(K.PACKS_KIFFY[p.kiffy.pack] || {}).nom || ""} ${per.nom}`;
@@ -136,7 +136,7 @@ window.KiffyAdminModule = function (K) {
   }
   // abonnement d'un commerce : prix, début, prochaine échéance, résiliation (tout est tracé dans le journal)
   function abonnementReglages(p, apres) {
-    const k = p.kiffy || {}, pack = !!k.pack, cle = pack ? "prix" : "mensuel", prixActuel = pack ? (k.prix != null ? k.prix : (K.PACKS_KIFFY[k.pack] || K.PACKS_KIFFY.pro)[k.periode || "mois"]) : (k.mensuel || K.TARIF.mensuel);
+    const k = p.kiffy || {}, pack = k.formule === "pack", cle = pack ? "prix" : "mensuel", prixActuel = pack ? (k.prix != null ? k.prix : (K.PACKS_KIFFY[k.pack] || K.PACKS_KIFFY.pro)[k.periode || "mois"]) : (k.mensuel || K.TARIF.mensuel);
     const libPrix = pack ? `Prix ${(K.PERIODES_KIFFY[k.periode] || K.PERIODES_KIFFY.mois).nom} · ${(K.PACKS_KIFFY[k.pack] || {}).nom || ""} (DH)` : "Prix mensuel (DH)", debut = ms(k.cree) ? new Date(ms(k.cree)).toLocaleDateString("fr-CA", { timeZone: "Africa/Casablanca" }) : "";
     const f = feuille(`<h2>Abonnement · ${esc(p.nom)}</h2>
       <label class="champ">${esc(libPrix)}<input id="ab-px" type="number" inputmode="decimal" min="0" step="0.01" value="${prixActuel}"></label>
