@@ -127,7 +127,14 @@
   const nomMetier = k => (METIERS[k] || METIERS.autre).nom;
   const COULEURS = ["#16C172", "#0A0A0A", "#1C5FD4", "#0EA5E9", "#7C3AED", "#C026D3", "#DB2777", "#E11D48", "#C8453D", "#EA580C", "#F59E0B", "#EAB308", "#84CC16", "#0F766E", "#14532D", "#7A2048", "#78350F", "#64748B"];
   const clair = hex => { const h = String(hex || "#16C172").replace("#", ""); const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16); return 0.299 * r + 0.587 * g + 0.114 * b > 170; };
-  const TARIF = { installation: 299, mensuel: 149, offre: 599, moisOfferts: 3 };
+  const TARIF = { installation: 299, mensuel: 149, offre: 599, moisOfferts: 3 };   // anciens abonnements (« standard » / « offre ») : inchangés
+  // nouveaux abonnements (depuis décembre 2026) : pack Essentiel ou Pro, payé au mois, aux 6 mois ou à l'année (mêmes prix que nfcwork.ma/carte-fidelite)
+  const PACKS_KIFFY = { essentiel: { nom: "Essentiel", mois: 199, "6mois": 995, an: 1990 }, pro: { nom: "Pro", mois: 299, "6mois": 1495, an: 2990 } };
+  const PERIODES_KIFFY = { mois: { n: 1, nom: "mensuel", court: "mois" }, "6mois": { n: 6, nom: "6 mois", court: "6 mois" }, an: { n: 12, nom: "annuel", court: "an" } };
+  // offre fin d'année : 149 DH une fois (plaque, stickers, installation, décembre offert), abonnement à partir de janvier 2027
+  const OFFRE_FIN_ANNEE = { prix: 149, jusqua: "2026-12-31", debutAbo: "202701", plaqueSupp: 149 };
+  const offreDispo = () => jourPlus(0) <= OFFRE_FIN_ANNEE.jusqua;
+  const moisEntre = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(4) - +a.slice(4));
 
   /* ---------------- outils ---------------- */
   const toast = (m, long) => { const t = $("#toast"); t.textContent = m; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), long ? 5000 : 2600); };
@@ -1162,6 +1169,12 @@
     const k = moisCle(), debut = moisCle(ms(p.kiffy.cree) || ms(p.createdAt) || Date.now());
     if (p.kiffy.prochaine && k < moisCle(new Date(p.kiffy.prochaine + "T12:00:00"))) return null;
     if (p.essai && p.expire && p.expire >= jourPlus(0)) return null;
+    if (p.kiffy.pack) {
+      const per = PERIODES_KIFFY[p.kiffy.periode] || PERIODES_KIFFY.mois, d0 = p.kiffy.debutAbo || debut;
+      if (k < d0 || moisEntre(d0, k) % per.n) return null;
+      return { id: `${p.id}-${k}`, data: { pid: p.id, mois: k, libelle: per.n > 1 ? `${nomMois(k)} · ${PACKS_KIFFY[p.kiffy.pack] ? PACKS_KIFFY[p.kiffy.pack].nom : ""} ${per.nom}` : nomMois(k),
+        montant: p.kiffy.prix != null ? p.kiffy.prix : (PACKS_KIFFY[p.kiffy.pack] || PACKS_KIFFY.pro)[p.kiffy.periode || "mois"], paye: false, cree: FV.serverTimestamp() } };
+    }
     if (p.kiffy.formule === "offre" && k < moisPlus(debut, TARIF.moisOfferts)) return null;
     return { id: `${p.id}-${k}`, data: { pid: p.id, mois: k, libelle: nomMois(k), montant: p.kiffy.mensuel || TARIF.mensuel, paye: false, cree: FV.serverTimestamp() } };
   }
@@ -1460,7 +1473,8 @@
       metier: ex && METIERS[ex.metier] ? ex.metier : "cafe", couleur: ex ? ex.couleur || "#16C172" : "#16C172", logoData: ex ? ex.logoData || "" : "", logoPng: ex ? ex.logoPng || "" : "", couleurLogo: "",
       fond: ex ? ex.fondMetier || "" : "", fondPerso: fp0 && fp0.png ? { png: fp0.png, jpg: fp0.jpg || "", deja: true } : null, type: ex && ex.type === "montant" ? "montant" : "visites", objectif: ex ? objectif(ex) : 10, rec: ex ? ex.recompense || "" : "", unite: ex ? ex.unite || "" : "",
       on: { wallet: k0.wallet !== false, anniv: ex ? ex.annivAuto !== false : true, relance: k0.relance !== false, avis: ex ? !!ex.lienAvis : false, employes: ex ? !!ex.employes : true, proche: ex ? !!(ex.lieux && ex.lieux.length) : true, promo: k0.promo !== false, essai: ex ? !!ex.essai : false },
-      lienAvis: ex ? ex.lienAvis || "" : "", lieux: ex && Array.isArray(ex.lieux) ? ex.lieux : [], formule: k0.formule || "standard"
+      lienAvis: ex ? ex.lienAvis || "" : "", lieux: ex && Array.isArray(ex.lieux) ? ex.lieux : [], formule: k0.formule || "standard",
+      ancien: !!(ex && ex.kiffy && !k0.pack), pack: k0.pack || "pro", periode: k0.periode || "mois", offre: ex ? !!k0.offreFinAnnee : offreDispo()
     };
     if (!s.rec) s.rec = METIERS[s.metier].rec;
     if (!s.unite) s.unite = s.type === "montant" ? "points" : METIERS[s.metier].u;
@@ -1490,10 +1504,14 @@
           <label class="champ" style="font-weight:600">Autre récompense<input id="rc-x" maxlength="80" value="${esc(s.rec)}"></label></section>
         <section class="section" style="gap:2px"><b style="margin-bottom:8px">6 · Fonctions à activer</b><div id="op"></div></section>
         <section class="section" style="gap:10px"><b>7 · ${PRIX ? "Abonnement et plaque" : "Plaque"}</b>
-          ${PRIX ? `<div class="seg"><button data-f="standard">Standard</button><button data-f="offre">Offre fin d’année</button></div>
-          <div class="kv" style="font-size:14px"><span>Installation</span><b>${TARIF.installation} DH</b></div>
-          <div class="kv" style="font-size:14px"><span>Abonnement</span><b>${TARIF.mensuel} DH / mois</b></div>
-          <div class="kv" style="font-size:14px"><span>Offre fin d’année (3 mois inclus)</span><b>${TARIF.offre} DH</b></div>` : ""}
+          ${PRIX ? (s.ancien ? `<div class="kv" style="font-size:14px"><span>Formule actuelle (conservée)</span><b>${s.formule === "offre" ? "Offre fin d’année 2025" : "Standard"} · ${esc(k0.mensuel || TARIF.mensuel)} DH / mois</b></div>
+            <div class="muted" style="font-size:12.5px">Ce commerce garde son tarif actuel. Les packs Essentiel / Pro sont pour les nouveaux abonnements.</div>`
+          : `<div class="seg" id="ab-pack"><button data-pk="essentiel">Essentiel</button><button data-pk="pro">Pro · parrainage</button></div>
+          <div class="seg" id="ab-per"><button data-per="mois">Mensuel</button><button data-per="6mois">6 mois</button><button data-per="an">Annuel</button></div>
+          ${!ex && offreDispo() ? `<label class="kv" style="font-size:14px"><span>Offre fin d’année · ${OFFRE_FIN_ANNEE.prix} DH une fois<br><span class="muted" style="font-size:12px">plaque, stickers, installation, décembre offert · abonnement dès janvier 2027</span></span><input type="checkbox" id="ab-offre" style="width:22px;height:22px"${s.offre ? " checked" : ""}></label>` : ""}
+          <div class="kv" style="font-size:14px"><span>Abonnement</span><b id="ab-prix"></b></div>
+          <div class="kv" style="font-size:14px"><span>Premier paiement</span><b id="ab-premier"></b></div>
+          <div class="muted" style="font-size:12px">Plaque supplémentaire : ${OFFRE_FIN_ANNEE.plaqueSupp} DH.</div>`) : ""}
           <div class="plaque-ligne">${ic("qrcode", 20)}<span style="flex:1" id="pl-txt"><b>Plaque Kiffy</b> · scannez la plaque à installer</span><button class="lien" id="pl-scan">Scanner</button></div></section>
         <p class="err" id="c-err"></p>
         <button class="btn-noir" id="c-ok">${ex ? "Enregistrer" : "Créer et envoyer l’accès au gérant"}</button>
@@ -1512,7 +1530,13 @@
       $("#ph").innerHTML = photos().map(([k, l, src]) => `<button class="photo-choix${!s.fondPerso && s.fond === k ? " on" : ""}" data-p="${k}">${src ? `<img src="${esc(src)}" alt="">` : ""}<span>${esc(l)}</span></button>`).join("") + (s.fondPerso ? `<button class="photo-choix on" data-p="perso"><img src="${esc(s.fondPerso.jpg || s.fondPerso.png)}" alt=""><span>Photo personnalisée</span></button>` : "");
       $$("#ph [data-p]").forEach(b => (b.onclick = () => { if (b.dataset.p === "perso") return; s.fond = b.dataset.p; s.fondPerso = null; dessine(); }));
       $$(".seg [data-t]").forEach(b => b.classList.toggle("on", b.dataset.t === s.type));
-      $$(".seg [data-f]").forEach(b => b.classList.toggle("on", b.dataset.f === s.formule));
+      $$("#ab-pack [data-pk]").forEach(b => b.classList.toggle("on", b.dataset.pk === s.pack));
+      $$("#ab-per [data-per]").forEach(b => b.classList.toggle("on", b.dataset.per === s.periode));
+      if ($("#ab-prix")) {
+        const pk = PACKS_KIFFY[s.pack], per = PERIODES_KIFFY[s.periode];
+        $("#ab-prix").textContent = `${pk.nom} · ${pk[s.periode]} DH / ${per.court}`;
+        $("#ab-premier").textContent = s.offre && !ex ? `${OFFRE_FIN_ANNEE.prix} DH maintenant, puis ${pk[s.periode]} DH en janvier 2027` : ex ? "déjà facturé" : `${pk[s.periode]} DH ce mois-ci`;
+      }
       $("#obj-aide").textContent = s.type === "montant" ? "(points · 10 DH = 1 point)" : "(visites)";
       $("#ob").innerHTML = OBJ[s.type].map(n => `<button class="${n === s.objectif ? "on" : ""}" data-o="${n}">${n}</button>`).join("");
       $$("#ob [data-o]").forEach(b => (b.onclick = () => { s.objectif = +b.dataset.o; dessine(); }));
@@ -1544,7 +1568,9 @@
     $("#lg-f").onchange = surLogo;
     $("#ph-f").onchange = async e => { const fi = e.target.files[0]; if (!fi) return; try { s.fondPerso = await lireFond(fi); dessine(); } catch (x) { toast("Photo illisible ou trop lourde."); } e.target.value = ""; };
     $$(".seg [data-t]").forEach(b => (b.onclick = () => { s.type = b.dataset.t; s.objectif = s.type === "montant" ? 200 : 10; s.unite = s.type === "montant" ? "points" : METIERS[s.metier].u; dessine(); }));
-    $$(".seg [data-f]").forEach(b => (b.onclick = () => { s.formule = b.dataset.f; dessine(); }));
+    $$("#ab-pack [data-pk]").forEach(b => (b.onclick = () => { s.pack = b.dataset.pk; dessine(); }));
+    $$("#ab-per [data-per]").forEach(b => (b.onclick = () => { s.periode = b.dataset.per; dessine(); }));
+    if ($("#ab-offre")) $("#ab-offre").onchange = e => { s.offre = e.target.checked; dessine(); };
     $("#pl-scan").onclick = async () => { const c = await scannerPlaque(); if (!c) return; s.plaque = c; $("#pl-txt").innerHTML = `<b>Plaque ${esc(c)}</b> · sera liée à la création`; $("#pl-scan").textContent = "Changer"; };
     dessine();
 
@@ -1561,7 +1587,10 @@
         couleur: s.couleur, logoData: s.logoData, logo: "", logoPng: s.logoPng, type: s.type, objectif: s.objectif, unite: (s.unite || m.u).slice(0, 30), dhParPoint: 10,
         recompense: s.rec.trim().slice(0, 80) || m.rec, employes: s.on.employes, annivAuto: s.on.anniv, lienAvis: s.on.avis ? s.lienAvis : "",
         lieux: s.on.proche ? s.lieux : [], fondMetier: s.fondPerso ? "" : s.fond,
-        kiffy: { wallet: s.on.wallet, relance: s.on.relance, promo: s.on.promo, formule: s.formule, installation: s.formule === "offre" ? TARIF.offre : TARIF.installation, mensuel: TARIF.mensuel, ...(ex && ex.kiffy && ex.kiffy.cree ? {} : { cree: FV.serverTimestamp() }) },
+        kiffy: { wallet: s.on.wallet, relance: s.on.relance, promo: s.on.promo,
+          ...(s.ancien ? { formule: s.formule, installation: k0.installation != null ? k0.installation : (s.formule === "offre" ? TARIF.offre : TARIF.installation), mensuel: k0.mensuel != null ? k0.mensuel : TARIF.mensuel }
+            : { formule: "pack", pack: s.pack, periode: s.periode, prix: PACKS_KIFFY[s.pack][s.periode], mensuel: PACKS_KIFFY[s.pack].mois,
+                ...(ex && k0.pack ? {} : { offreFinAnnee: !!s.offre, installation: s.offre ? OFFRE_FIN_ANNEE.prix : 0, debutAbo: s.offre ? OFFRE_FIN_ANNEE.debutAbo : moisCle() }) }), ...(ex && ex.kiffy && ex.kiffy.cree ? {} : { cree: FV.serverTimestamp() }) },
         maj: FV.serverTimestamp()
       };
       // Apple Wallet n'accepte que le PNG : logoPng toujours fabriqué à partir du logo (comme l'Espace)
@@ -1585,7 +1614,8 @@
         }
         if (s.plaque) { try { await lierPlaque(s.plaque, id, data.nom); } catch (e) { erreur(e); } }
         if (!ex) {
-          if (PRIX) await db.doc(`kiffyPaiements/${id}-installation`).set({ pid: id, mois: "installation", libelle: s.formule === "offre" ? "Offre fin d’année (3 mois)" : "Installation", montant: data.kiffy.installation, paye: false, cree: FV.serverTimestamp() });
+          // nouveau pack : avec l'offre, 149 DH une fois (installation) ; sans l'offre, pas de frais d'installation (à confirmer par NFC WORK)
+          if (PRIX && data.kiffy.installation > 0) await db.doc(`kiffyPaiements/${id}-installation`).set({ pid: id, mois: "installation", libelle: data.kiffy.offreFinAnnee ? "Offre fin d’année (plaque, stickers, installation, décembre offert)" : "Installation", montant: data.kiffy.installation, paye: false, cree: FV.serverTimestamp() });
           b.textContent = "Envoi de l’accès…";
           const ok = await envoyerAcces({ id, ownerEmail: email });
           if (!ok) toast("Commerce créé. L’accès n’est pas parti : utilisez « Renvoyer l’accès ».", true);
@@ -1600,7 +1630,7 @@
   const K = {
     $, $$, esc, app, db, auth, FV, TS, ic, S, toast, erreur, ms, moisCle, moisPlus, nomMois, jourPlus, ilya, quand, dateCourte, initiale, prenom, masque, rid,
     feuille, confirmer, aller, appel, logoHTML, clair, nomMetier, objectif, unite, statut, impayes, etat, navAdmin, brancherNavAdmin, chargerAdmin, journal, fichier, csv, chargerJs,
-    SITE, WHATSAPP, WALLET, APPLE_WS, TARIF, NATIF, PRIX,
+    SITE, WHATSAPP, WALLET, APPLE_WS, TARIF, PACKS_KIFFY, PERIODES_KIFFY, OFFRE_FIN_ANNEE, moisEntre, NATIF, PRIX,
     get user() { return user; }, get progs() { return progsAdmin; }, get archives() { return progsArchives; }, get cartes() { return cartesTout; }, get paiements() { return paiementsAdmin; },
     faceAdmin: { dispo: () => !!FN(), actif: () => faceOk(), activer: () => proposerFaceId(true), desactiver: () => { lsSet("kiffy-face-admin", null); lsSet("kiffy-face-admin-non", "1"); } },
     nouveauCodeAdmin: async () => { await db.doc("kiffyAdmin/securite").delete(); ssSet("kiffy-admin-ok", null); route(); },

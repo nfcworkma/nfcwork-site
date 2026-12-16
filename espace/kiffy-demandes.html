@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<script>if(location.protocol==="http:"&&/nfcwork\.ma$/.test(location.hostname))location.replace("https:"+location.href.slice(5))</script>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Demandes Kiffy · nfcwork.ma</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#040a1d">
+<link rel="icon" type="image/png" sizes="32x32" href="../assets/img/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="../assets/img/icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="outil.css">
+<style>
+/* Demandes Kiffy (formulaire de nfcwork.ma/carte-fidelite) : nouveau → contacté → client */
+.filtres{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
+.dlist{display:grid;gap:10px}
+.dem{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;display:grid;gap:8px}
+.dem .h{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}
+.dem b{font-size:16px}
+.dem .m{color:var(--muted);font-size:13.5px}
+.dem .msg{font-size:14px;white-space:pre-wrap;background:var(--sunk);border-radius:10px;padding:8px 10px}
+.dem select{padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:14px}
+.pill.nouveau{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+.pill.contacte{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent-2) 45%,var(--line))}
+.pill.client{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.essai{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:8px 12px;font-size:13px;font-weight:600;margin-bottom:12px}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-in">
+  <a class="btn sm ghost" href="./" aria-label="Retour">←</a>
+  <div class="t"><b>Demandes Kiffy</b><small>Démos et cartes demandées sur nfcwork.ma/carte-fidelite</small></div>
+</div></header>
+<main id="app"><div class="empty"><h3>Chargement…</h3></div></main>
+<div id="toast" hidden></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<script src="kiffy-demandes.js"></script>
+</body>
+</html>

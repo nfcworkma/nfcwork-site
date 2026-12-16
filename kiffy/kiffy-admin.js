@@ -105,6 +105,15 @@ window.KiffyAdminModule = function (K) {
     if (p.essai && p.expire && p.expire >= auj()) return "fin d’essai le " + jour(p.expire);
     const imp = K.impayes(p.id); if (imp.length) return "en retard : " + imp.map(x => x.libelle || x.mois).join(", ");
     if (!p.kiffy) return "";
+    if (p.kiffy.pack) {   // nouveaux abonnements : pack Essentiel / Pro, par période
+      const per = K.PERIODES_KIFFY[p.kiffy.periode] || K.PERIODES_KIFFY.mois, d0 = p.kiffy.debutAbo || moisCle(ms(p.kiffy.cree) || Date.now());
+      const prix = p.kiffy.prix != null ? p.kiffy.prix : (K.PACKS_KIFFY[p.kiffy.pack] || K.PACKS_KIFFY.pro)[p.kiffy.periode || "mois"];
+      const nom = `${(K.PACKS_KIFFY[p.kiffy.pack] || {}).nom || ""} ${per.nom}`;
+      if (p.kiffy.prochaine && p.kiffy.prochaine >= auj()) return `le ${jour(p.kiffy.prochaine)} · ${prix} DH · ${nom}`;
+      let pro = moisPlus(moisCle(), 1); if (pro < d0) pro = d0;
+      while (K.moisEntre(d0, pro) % per.n) pro = moisPlus(pro, 1);
+      return `1er ${nomMois(pro).toLowerCase()} ${pro.slice(0, 4)} · ${prix} DH · ${nom}`;
+    }
     if (p.kiffy.prochaine && p.kiffy.prochaine >= auj()) return `le ${jour(p.kiffy.prochaine)} · ${p.kiffy.mensuel || K.TARIF.mensuel} DH`;
     const debut = moisCle(ms(p.kiffy.cree) || ms(p.createdAt) || Date.now());
     let pro = moisPlus(moisCle(), 1);
@@ -127,9 +136,10 @@ window.KiffyAdminModule = function (K) {
   }
   // abonnement d'un commerce : prix, début, prochaine échéance, résiliation (tout est tracé dans le journal)
   function abonnementReglages(p, apres) {
-    const k = p.kiffy || {}, debut = ms(k.cree) ? new Date(ms(k.cree)).toLocaleDateString("fr-CA", { timeZone: "Africa/Casablanca" }) : "";
+    const k = p.kiffy || {}, pack = !!k.pack, cle = pack ? "prix" : "mensuel", prixActuel = pack ? (k.prix != null ? k.prix : (K.PACKS_KIFFY[k.pack] || K.PACKS_KIFFY.pro)[k.periode || "mois"]) : (k.mensuel || K.TARIF.mensuel);
+    const libPrix = pack ? `Prix ${(K.PERIODES_KIFFY[k.periode] || K.PERIODES_KIFFY.mois).nom} · ${(K.PACKS_KIFFY[k.pack] || {}).nom || ""} (DH)` : "Prix mensuel (DH)", debut = ms(k.cree) ? new Date(ms(k.cree)).toLocaleDateString("fr-CA", { timeZone: "Africa/Casablanca" }) : "";
     const f = feuille(`<h2>Abonnement · ${esc(p.nom)}</h2>
-      <label class="champ">Prix mensuel (DH)<input id="ab-px" type="number" inputmode="decimal" min="0" step="0.01" value="${k.mensuel || K.TARIF.mensuel}"></label>
+      <label class="champ">${esc(libPrix)}<input id="ab-px" type="number" inputmode="decimal" min="0" step="0.01" value="${prixActuel}"></label>
       <label class="kv" style="font-size:13px"><span>Appliquer aussi aux échéances non payées</span><input type="checkbox" id="ab-ap" checked style="width:22px;height:22px"></label>
       <div class="grille2"><label class="champ">Date de début<input id="ab-deb" type="date" value="${esc(debut)}"></label><label class="champ">Prochaine échéance<input id="ab-pro" type="date" value="${esc(k.prochaine || "")}"></label></div>
       <div class="muted" style="font-size:12px">Prochaine échéance vide = automatique (le 1er de chaque mois). Une date choisie décale la prochaine facture.</div>
@@ -137,17 +147,17 @@ window.KiffyAdminModule = function (K) {
       <button class="btn-noir moyen" id="ab-ok">Enregistrer</button>
       <button class="btn-clair${k.resilie ? "" : " danger"}" id="ab-res" style="padding:12px">${k.resilie ? "Réactiver l’abonnement" : "Résilier l’abonnement"}</button>
       <button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
-    const avant = `prix ${dh(k.mensuel || K.TARIF.mensuel)}/mois · début ${debut || "—"} · échéance ${k.prochaine || "auto"}`;
+    const avant = `prix ${dh(prixActuel)}${pack ? "" : "/mois"} · début ${debut || "—"} · échéance ${k.prochaine || "auto"}`;
     $("#ab-ok", f).onclick = async () => {
       const px = arrondi(parseFloat($("#ab-px", f).value) || 0), deb = $("#ab-deb", f).value, pro = $("#ab-pro", f).value, m = $("#ab-m", f).value.trim();
       if (!(px >= 0)) return toast("Prix invalide.");
-      const maj = { "kiffy.mensuel": px, "kiffy.prochaine": pro || FV.delete(), maj: FV.serverTimestamp() };
+      const maj = { ["kiffy." + cle]: px, "kiffy.prochaine": pro || FV.delete(), maj: FV.serverTimestamp() };
       if (deb) maj["kiffy.cree"] = K.TS.fromDate(new Date(deb + "T12:00:00"));
       try {
         await db.doc("fidProgrammes/" + p.id).update(maj);
         let n = 0;
-        if ($("#ab-ap", f).checked && px !== (k.mensuel || K.TARIF.mensuel)) for (const x of K.paiements.filter(y => y.pid === p.id && !y.paye && !y.annule && y.mois !== "installation")) { await db.doc("kiffyPaiements/" + x.id).update({ montant: px }); n++; }
-        K.journal("abonnement", "Abonnement modifié" + (n ? ` (${n} échéance(s) non payée(s) mises à jour)` : ""), p, { avant, apres: `prix ${dh(px)}/mois · début ${deb || "—"} · échéance ${pro || "auto"}`, motif: m });
+        if ($("#ab-ap", f).checked && px !== prixActuel) for (const x of K.paiements.filter(y => y.pid === p.id && !y.paye && !y.annule && y.mois !== "installation")) { await db.doc("kiffyPaiements/" + x.id).update({ montant: px }); n++; }
+        K.journal("abonnement", "Abonnement modifié" + (n ? ` (${n} échéance(s) non payée(s) mises à jour)` : ""), p, { avant, apres: `prix ${dh(px)}${pack ? "" : "/mois"} · début ${deb || "—"} · échéance ${pro || "auto"}`, motif: m });
         f.remove(); toast("Abonnement enregistré"); apres && apres();
       } catch (e) { erreur(e); }
     };
@@ -329,7 +339,7 @@ window.KiffyAdminModule = function (K) {
   }
 
   /* ================= CATALOGUE DES PRODUITS ================= */
-  const PROD_DEF = [["Kiffy installation", 299], ["Kiffy abonnement mensuel", 149], ["Carte de visite NFC", 99], ["Plaque avis Google NFC", 99], ["Menu digital", 199], ["Plaque Wi-Fi NFC", 79], ["Autre", 0]];
+  const PROD_DEF = [["Kiffy Essentiel mensuel", 199], ["Kiffy Pro mensuel", 299], ["Kiffy offre fin d’année", 149], ["Plaque Kiffy supplémentaire", 149], ["Kiffy installation", 299], ["Kiffy abonnement mensuel", 149], ["Carte de visite NFC", 99], ["Plaque avis Google NFC", 99], ["Menu digital", 199], ["Plaque Wi-Fi NFC", 79], ["Autre", 0]];
   let produitsCache = null;
   async function produitsListe(force) {
     if (produitsCache && !force) return produitsCache;

@@ -279,6 +279,7 @@ function renderHome(){
     <a class="qa" href="tv.html">${ico("device-tv")}<b>Menus TV</b><span>PDF → écran TV</span></a>
     <a class="qa" href="pages.html">${ico("user")}<b>Cartes, avis, Wi-Fi</b><span>Créer sans Mac</span></a>
     <a class="qa" href="avis.html">${ico("star")}<b>Avis Google</b><span>Place ID · QR · NFC</span></a>
+    <a class="qa" href="kiffy-demandes.html">${ico("gift")}<b>Demandes Kiffy</b><span>Démos & cartes demandées</span></a>
     <a class="qa" href="fidelite.html">${ico("star")}<b>Fidélité</b><span>Cartes & employés</span></a><a class="qa" href="reservations.html">${ico("calendar")}<b>Réservations</b><span>Agenda des commerces</span></a>
     <a class="qa" href="abonnements.html" style="position:relative">${ico("file-text")}<b>Abonnements</b><span id="aboInfo">Paiements & activation</span></a><a class="qa" href="pos.html">${ico("device-tv")}<b>Caisse web</b><span>Commandes en direct</span></a><a class="qa" href="apporteurs.html">${ico("user")}<b>Apporteurs</b><span>Parrainage & commissions</span></a>
     <a class="qa" href="plateforme.html"><span class="ico" style="font-size:20px;line-height:1" aria-hidden="true">🛵</span><b>Plateforme</b><span>Restaurants · /commander</span></a>
