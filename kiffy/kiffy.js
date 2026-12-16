@@ -304,10 +304,14 @@
 
   /* ---------------- routes ---------------- */
   window.addEventListener("hashchange", () => route());
-  let scanActif = null;
+  let scanActif = null, scanWeb = false, scanEnPause = false, routeActuelle = "", routePrecedente = "", origineScan = "#/accueil", clientDepuisScan = "";
+  // aller vers un écran sans ajouter d'étape dans l'historique : le scan et la carte trouvée se remplacent,
+  // donc « retour » (bouton, geste, Android) ne peut jamais boucler entre le scan et la carte
+  const remplacer = h => { if (location.hash !== h) history.replaceState(null, "", h); route(); };
   function route(rafraichissement) {
-    if (!rafraichissement && scanActif) { scanActif(); scanActif = null; }
+    if (!rafraichissement && scanActif) { scanActif(); scanActif = null; scanWeb = false; }
     const h = location.hash.replace(/^#\/?/, "") || "", [r, a] = h.split("/");
+    if (!rafraichissement && h !== routeActuelle) { routePrecedente = routeActuelle; routeActuelle = h; }
     document.body.classList.remove("sombre");
     document.body.classList.toggle("vue-admin", !!vueAdmin);
     if (!rafraichissement) app.scrollTop = 0;   // nouvel écran : on repart du haut
@@ -350,6 +354,8 @@
     }
   }
   const aller = h => { if (location.hash === h) route(); else location.hash = h; };
+  // liens « retour » qui remplacent l'écran courant (pas de nouvelle étape dans l'historique)
+  app.addEventListener("click", e => { const a = e.target.closest("a[data-remplacer]"); if (a) { e.preventDefault(); remplacer(a.getAttribute("href")); } });
 
   /* ---------------- connexion ---------------- */
   function ecranConnexion() {
@@ -641,14 +647,42 @@
     $("#ps-re", f).onclick = () => { f.remove(); reessayer(); };
     if ($("#ps-ch", f)) $("#ps-ch", f).onclick = () => { f.remove(); cherche.click(); };
   }
-  async function demarrerCamera(cadre, surCode, lecteur = lireCode) {
-    const msg = $(".msg-cam", cadre);
+  // démarre la caméra et garde TOUT DE SUITE de quoi l'arrêter (même pendant la demande d'autorisation) :
+  // quitter l'écran avant que la caméra soit prête ne la laisse jamais allumée en arrière-plan
+  function lancerScan(cadre, surCode, opts) {
+    const ctl = { arret: false, stop: null };
+    scanActif = () => { ctl.arret = true; if (ctl.stop) ctl.stop(); };
+    scanWeb = !(window.KiffyNatif && window.KiffyNatif.scanner);
+    demarrerCamera(cadre, surCode, lireCode, ctl, opts).then(stop => { ctl.stop = stop; if (ctl.arret) stop(); });
+  }
+  // fermer le scan : retour à l'écran d'où il a été ouvert (jamais vers la carte d'un client)
+  const fermerScan = () => remplacer(origineScan || "#/accueil");
+  // gestes : glisser depuis le bord gauche vers la droite, ou vers le bas → fermer (app installée et app iOS, où le navigateur ne le fait pas)
+  function gestesFermeture(el, fermer) {
+    let x0 = 0, y0 = 0, t0 = 0;
+    el.addEventListener("touchstart", e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; t0 = Date.now(); }, { passive: true });
+    el.addEventListener("touchend", e => {
+      const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      if (Date.now() - t0 > 900 || $(".voile-f")) return;
+      if ((x0 < 40 && dx > 80 && Math.abs(dy) < 70) || (dy > 120 && Math.abs(dx) < 70)) fermer();
+    }, { passive: true });
+  }
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && /^scanner/.test(routeActuelle) && !$(".voile-f")) fermerScan(); });
+  // appli en arrière-plan : on coupe la caméra du navigateur, et on la rouvre au retour (iOS fige sinon l'image)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { if (scanActif && scanWeb) { scanActif(); scanActif = null; scanEnPause = true; } }
+    else if (scanEnPause) { scanEnPause = false; if (/^(scanner|emp)/.test(routeActuelle)) route(); }
+  });
+  async function demarrerCamera(cadre, surCode, lecteur = lireCode, ctl, opts) {
+    const msg = $(".msg-cam", cadre), coupe = () => !!(ctl && ctl.arret);
     if (window.KiffyNatif && window.KiffyNatif.scanner) {   // app : scanner natif (plein écran), ouvert tout de suite
       msg.textContent = "Ouverture de la caméra…"; let actif = true, ouvert = false;
       const lance = () => {
         if (ouvert || !actif) return; ouvert = true;
-        window.KiffyNatif.scanner().then(t => { ouvert = false; if (!actif) return; if (!t) { msg.textContent = "Touchez ici pour scanner à nouveau"; return; } const c = lecteur(t); if (c) surCode(c); else { msg.textContent = "Touchez ici pour scanner à nouveau"; toast("Ce QR n’est pas une carte Kiffy."); } })
-          .catch(e => { ouvert = false; msg.textContent = "Touchez ici pour scanner"; if (actif && (e && e.code) !== "annule") problemeScan(e && e.code, lance); });
+        window.KiffyNatif.scanner().then(t => { ouvert = false; if (!actif || coupe()) return; if (!t) { msg.textContent = "Touchez ici pour scanner à nouveau"; return; } const c = lecteur(t); if (c) surCode(c); else { msg.textContent = "Touchez ici pour scanner à nouveau"; toast("Ce QR n’est pas une carte Kiffy."); } })
+          .catch(e => { ouvert = false; msg.textContent = "Touchez ici pour scanner"; if (!actif || coupe()) return;
+            if ((e && e.code) === "annule") { if (opts && opts.surAnnule) opts.surAnnule(); return; }   // la croix du scanner natif ferme le scan
+            problemeScan(e && e.code, lance); });
       };
       cadre.onclick = lance; setTimeout(lance, 250); return () => { actif = false; };
     }
@@ -656,14 +690,16 @@
     let flux, arret = false, t = 0;
     try { flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }); }
     catch (e) { msg.textContent = "Autorisez la caméra pour scanner (réglages du navigateur)."; return () => {}; }
+    if (coupe()) { flux.getTracks().forEach(x => x.stop()); return () => {}; }   // écran déjà quitté pendant l'autorisation
     const v = document.createElement("video"); v.setAttribute("playsinline", ""); v.muted = true; v.srcObject = flux; cadre.prepend(v);
     await v.play().catch(() => {}); msg.textContent = "";
+    if (coupe()) { flux.getTracks().forEach(x => x.stop()); v.remove(); return () => {}; }
     let det = null;
     try { if ("BarcodeDetector" in window && (await BarcodeDetector.getSupportedFormats()).includes("qr_code")) det = new BarcodeDetector({ formats: ["qr_code"] }); } catch (e) {}
     if (!det) await chargerJsQR().catch(() => {});
     const cv = document.createElement("canvas"), g = cv.getContext("2d", { willReadFrequently: true });
     const tour = async () => {
-      if (arret) return;
+      if (arret || coupe()) return;
       try {
         if (v.readyState >= 2) {
           let txt = "";
@@ -674,7 +710,7 @@
       } catch (e) {}
       t = setTimeout(tour, 180);
     };
-    const arreter = () => { arret = true; clearTimeout(t); flux.getTracks().forEach(x => x.stop()); };
+    const arreter = () => { arret = true; clearTimeout(t); flux.getTracks().forEach(x => x.stop()); v.srcObject = null; v.remove(); };
     tour(); return arreter;
   }
   // NFC : app native, ou Chrome Android (Web NFC) ; une carte / un autocollant NFC qui contient le lien de la carte
@@ -697,16 +733,20 @@
     $("#ch", f).oninput = dessine; dessine(); setTimeout(() => $("#ch", f).focus(), 50);
   }
   function ecranScanner() {
+    // on reviendra là d'où le scan a été ouvert (accueil, clients…), jamais vers une carte ni vers le scan lui-même
+    if (!/^(scanner|client)(\/|$)/.test(routePrecedente)) origineScan = "#/" + (routePrecedente || "accueil");
     document.body.classList.add("sombre");
-    app.innerHTML = `${bandeauAdmin()}<div class="ecran noir">
-      <div class="barre" style="justify-content:space-between"><button class="retour" onclick="history.length>1?history.back():location.hash='#/accueil'" aria-label="Retour">${S.fermer}</button><span class="t">Ajouter une visite</span><span style="width:42px"></span></div>
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran noir" id="ecran-scan">
+      <div class="barre" style="justify-content:space-between"><button class="retour" id="fermer-scan" aria-label="Fermer le scan">${S.fermer}</button><span class="t">Ajouter une visite</span><span style="width:42px"></span></div>
       <div class="scan-zone"><div class="cadre" id="cadre">${S.coins}<div class="ligne-scan"></div><div class="msg-cam">Ouverture de la caméra…</div></div>
         <div class="scan-txt"><b>Scannez le QR de la carte</b><span>Le client ouvre sa carte Kiffy dans Apple Wallet ou Google Wallet</span></div>
         <div class="ou">OU</div>
         <button class="btn-ligne" id="cherche">Chercher par nom ou téléphone</button></div></div>`;
     brancherAdmin();
-    const ouvrir = cid => aller("#/client/" + encodeURIComponent(cid));
-    demarrerCamera($("#cadre"), ouvrir).then(stop => (scanActif = stop));
+    const ouvrir = cid => { clientDepuisScan = cid; remplacer("#/client/" + encodeURIComponent(cid)); };
+    lancerScan($("#cadre"), ouvrir, { surAnnule: fermerScan });
+    $("#fermer-scan").onclick = fermerScan;
+    gestesFermeture($("#ecran-scan"), fermerScan);
     $("#cherche").onclick = () => chercher(ouvrir);
   }
 
@@ -724,8 +764,8 @@
         ${r ? `<div class="resultat${r.ok ? "" : " ko"}">${r.ok ? ic("circle-check", 24, "color:#16C172") : ic("alert-triangle", 24, "color:#FF8A8A")}<span style="flex:1"><b>${esc(r.titre)}</b><span class="s">${esc(r.sous)}</span></span></div>` : ""}
       </div></div>`;
     $("#changer").onclick = verrouiller;
-    const ouvrir = cid => aller("#/client/" + encodeURIComponent(cid));
-    demarrerCamera($("#cadre"), ouvrir).then(stop => (scanActif = stop));
+    const ouvrir = cid => remplacer("#/client/" + encodeURIComponent(cid));
+    lancerScan($("#cadre"), ouvrir);
     $("#cherche").onclick = () => chercher(ouvrir, true);
   }
 
@@ -734,10 +774,11 @@
     cid = decodeURIComponent(cid || "");
     let c = cartes.find(x => x.id === cid);
     if (!c) { try { const d = await db.doc("fidCartes/" + cid).get(); c = d.exists ? { id: d.id, ...d.data() } : null; } catch (e) { c = null; } }
-    const emp = session.mode === "employe", retour = emp ? "#/emp" : "#/scanner";
+    const emp = session.mode === "employe", depuisScan = !emp && clientDepuisScan === cid;
+    const retour = emp ? "#/emp" : depuisScan ? "#/scanner" : routePrecedente && !/^(client|scanner)(\/|$)/.test(routePrecedente) ? "#/" + routePrecedente : "#/clients";
     if (!c || c.pid !== P.id) {
-      if (emp) { dernierResultat = { ok: false, titre: "Carte inconnue", sous: "Cette carte n’est pas de ce commerce" }; return aller("#/emp"); }
-      app.innerHTML = `${bandeauAdmin()}<div class="ecran"><div class="barre"><a class="retour" href="${retour}" aria-label="Retour">${S.retour()}</a><span class="t">Carte introuvable</span></div><div class="page"><div class="carte"><p class="muted" style="margin:0">Cette carte n’existe pas ou n’est pas de ce commerce.</p></div></div></div>`;
+      if (emp) { dernierResultat = { ok: false, titre: "Carte inconnue", sous: "Cette carte n’est pas de ce commerce" }; return remplacer("#/emp"); }
+      app.innerHTML = `${bandeauAdmin()}<div class="ecran"><div class="barre"><a class="retour" href="${retour}" data-remplacer aria-label="Retour">${S.retour()}</a><span class="t">Carte introuvable</span></div><div class="page"><div class="carte"><p class="muted" style="margin:0">Cette carte n’existe pas ou n’est pas de ce commerce.</p></div></div></div>`;
       return brancherAdmin();
     }
     const obj = objectif(P), pts = c.points || 0, u = unite(P), tamp = P.type !== "montant" && obj <= 15;
@@ -745,7 +786,7 @@
     let choisi = emp ? session.eid : "";
     const equipe = !emp && P.employes && actifs().length;
     app.innerHTML = `${bandeauAdmin()}<div class="ecran" style="padding-bottom:30px">
-      <div class="barre"><a class="retour" href="${retour}" aria-label="Retour">${S.retour()}</a><span class="t">Carte trouvée</span></div>
+      <div class="barre"><a class="retour" href="${retour}" data-remplacer aria-label="Retour">${S.retour()}</a><span class="t">Carte trouvée</span></div>
       <div class="page">
         <div class="carte-client" style="background:${esc(P.couleur || "#16C172")}">
           <svg width="358" height="200" viewBox="0 0 358 200" aria-hidden="true" style="position:absolute;right:-40px;top:-40px"><g fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="2"><circle cx="300" cy="40" r="60"/><circle cx="300" cy="40" r="100"/></g></svg>
@@ -773,10 +814,10 @@
         const r = await appel("kiffyVisite", { cid: c.id, eid: choisi || "", action: "visite", montant });
         walletSync(c.id); if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
         const msg = `+${r.n} · ${r.points}/${r.objectif}${r.points >= r.objectif ? " · cadeau prêt !" : ""}`;
-        if (emp) { dernierResultat = { ok: true, titre: `${prenom(r.nom)} · +${r.n} ${r.n > 1 ? "points" : "visite"}`, sous: `${r.points}/${r.objectif} · ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` }; return aller("#/emp"); }
+        if (emp) { dernierResultat = { ok: true, titre: `${prenom(r.nom)} · +${r.n} ${r.n > 1 ? "points" : "visite"}`, sous: `${r.points}/${r.objectif} · ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` }; return remplacer("#/emp"); }
         toast(msg); route(true);
       } catch (e) {
-        if (emp) { dernierResultat = { ok: false, titre: prenom(c.nom), sous: e.message || "Échec" }; return aller("#/emp"); }
+        if (emp) { dernierResultat = { ok: false, titre: prenom(c.nom), sous: e.message || "Échec" }; return remplacer("#/emp"); }
         erreur(e); b.disabled = false;
       }
     };
