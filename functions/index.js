@@ -604,3 +604,20 @@ exports.kiffyParrainage = onCall({ region: REGION, maxInstances: 10 }, async req
   }
   throw new HttpsError("invalid-argument", "Action inconnue.");
 });
+
+/* ---------- 10) 🔗 aperçus des liens de parrainage (pages nfcwork.ma/f/<commerce>/, générées par GitHub Actions) ---------- */
+// Un commerce change ce qui s'affiche dans l'aperçu WhatsApp (parrainage activé/désactivé, nom, logo, adresse courte, pause)
+// → « repository_dispatch » vers nfcworkma/nfcwork-site : le workflow « Aperçus des liens de parrainage » régénère les pages.
+// Secret GITHUB_APERCUS : jeton GitHub « fine-grained », dépôt nfcworkma/nfcwork-site seulement, permission Contents : Read and write.
+const GITHUB_APERCUS = defineSecret("GITHUB_APERCUS");
+const cleApercu = p => p && parrainage.reglesParrain(p).actif && p.actif !== false && !p.arch ? JSON.stringify([String(p.nom || "").trim(), vLogo(p), p.court || ""]) : "sans";
+exports.kiffyApercus = onDocumentWritten({ document: "fidProgrammes/{pid}", region: REGION, secrets: [GITHUB_APERCUS], maxInstances: 2 }, async ev => {
+  const a = ev.data.before.exists ? ev.data.before.data() : null, n = ev.data.after.exists ? ev.data.after.data() : null;
+  const ka = cleApercu(a), kn = cleApercu(n);
+  if (ka === kn) return;   // rien de visible dans l'aperçu n'a changé (points, réglages, messages…)
+  const raison = `${ev.params.pid} : ${ka === "sans" ? "parrainage activé" : kn === "sans" ? "parrainage désactivé" : "nom, logo ou adresse"}`;
+  const r = await fetch("https://api.github.com/repos/nfcworkma/nfcwork-site/dispatches", { method: "POST",
+    headers: { Authorization: "Bearer " + GITHUB_APERCUS.value(), Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "nfcwork-functions" },
+    body: JSON.stringify({ event_type: "apercus-parrainage", client_payload: { pid: ev.params.pid, raison } }) }).catch(e => ({ status: 0, e }));
+  console.log("aperçus parrainage", raison, "→ GitHub", r.status);   // 204 = tâche lancée (jamais le jeton dans les journaux)
+});

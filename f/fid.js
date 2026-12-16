@@ -74,7 +74,8 @@
   const parrainOn = p => p && p.parrainActif === true;
   const nbP = (p, v, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : def; };
   const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
-  const lienParrain = (p, code) => SITE + (p.court ? "/f/" + encodeURIComponent(p.court) + "?ref=" : "/f/?p=" + encodeURIComponent(p.id) + "&ref=") + code;
+  // lien court : nfcwork.ma/f/<commerce>?ref=CODE (la page /f/<commerce>/ porte l'aperçu WhatsApp du commerce : logo + nom)
+  const lienParrain = (p, code) => SITE + "/f/" + encodeURIComponent(p.court || p.id) + "?ref=" + code;
   const moisCle = d => String((d || new Date()).getUTCFullYear() * 100 + (d || new Date()).getUTCMonth() + 1);
 
   /* ---------- habillage ---------- */
@@ -182,8 +183,8 @@
   function parrainBloc() {
     const p = prog, c = carte;
     if (!parrainOn(p) || !/^[A-Z2-9]{6}$/.test(c.codeParrain || "")) return "";
-    const lien = lienParrain(p, c.codeParrain), n = nbP(p, p.parrainTampons, 1), b = nbP(p, p.parrainBonus, 0);
-    const wa = `Je te conseille ${p.nom || "ce commerce"} 😉 Crée ta carte fidélité gratuite avec mon lien${b > 0 ? ` (${nbTampons(p, b)} offert${b > 1 ? "s" : ""} à ta 1re visite)` : ""} : ${lien}`;
+    const lien = lienParrain(p, c.codeParrain), n = nbP(p, p.parrainTampons, 1);
+    const wa = `Je vous recommande ${String(p.nom || "ce commerce").trim()}. Voici votre carte de fidélité, à ajouter à votre Wallet en un instant :\n${lien}`;
     if (!lsGet("nfcwork-fid-ap-" + c.id)) { lsSet("nfcwork-fid-ap-" + c.id, "1"); parrainFn({ action: "appareil", cid: c.id, appareil: appareil() }); }
     return `<section class="paper parrain" aria-label="Parrainage"><h2>🤝 Parrainez un ami</h2>
       <p>Votre ami crée sa carte avec votre lien : vous gagnez <b style="color:var(--fg)">${esc(nbTampons(p, n))}</b> dès sa 1re visite.</p>

@@ -25,6 +25,7 @@
      POST /google/message            → notification à tous les clients du programme (commerçant connecté), offre datée possible (fin)
      POST /google/notify             → notification à quelques clients choisis (absents, anniversaires…)
      GET  /logo/<programme>          → logo du commerce (Google a besoin d'une adresse https)
+     GET  /og/<programme>            → image d'aperçu du lien de parrainage (WhatsApp, iMessage…) : logo du commerce, carré 512 px
    ========================================================= */
 const PROJET = "nfcwork-espace";
 const FS = `https://firestore.googleapis.com/v1/projects/${PROJET}/databases/(default)/documents/`;
@@ -44,6 +45,7 @@ export default {
       if (url.pathname === "/google/message" && req.method === "POST") return json(await message(req, env));
       if (url.pathname === "/google/notify" && req.method === "POST") return json(await notifier(req, env));
       if (url.pathname.startsWith("/logo/")) return await logo(url.pathname.slice(6));
+      if (url.pathname.startsWith("/og/")) return await ogImage(url.pathname.slice(4));
       if (url.pathname.startsWith("/strip/")) return await stripPng(url.pathname.slice(7));
       if (url.pathname === "/apple/pass") return await applePass(url, env);
       if (url.pathname === "/apple/etat") return json({ ok: true, pret: appleConfig(env, true) });
@@ -154,12 +156,15 @@ const vLogo = p => { const t = String(p.logoPng || p.logoData || p.logo || ""); 
 const vStrip = (c, p) => { const t = [c.points || 0, p.objectif, p.type, couleur(p), vLogo(p), p.fondMetier, p.metier, p.maj, "v7"].join("|"); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
 // 🤝 parrainage (si le commerce l'a activé et que la carte a son code) : lien /f/ habituel du commerce + ?ref=CODE
 const amp = t => String(t).replace(/&/g, "&amp;");
+// le message que le client envoie (même texte sur la page /f/)
+const messageParrain = (p, lien) => `Je vous recommande ${String(p.nom || "ce commerce").trim()}. Voici votre carte de fidélité, à ajouter à votre Wallet en un instant :\n${lien}`;
 const nbTampons = (p, n) => `${n} ${p.type === "montant" ? "point" : "tampon"}${n > 1 ? "s" : ""}`;
 function parrain(c, p) {
   if (p.parrainActif !== true || !/^[A-Z2-9]{6}$/.test(String(c.codeParrain || ""))) return null;
-  const n = Math.min(20, Math.max(1, parseInt(p.parrainTampons, 10) || 1)), b = Math.min(20, Math.max(0, parseInt(p.parrainBonus, 10) || 0));
-  const lien = SITE + (p.court ? "/f/" + encodeURIComponent(p.court) + "?ref=" : "/f/?p=" + encodeURIComponent(p.id) + "&ref=") + c.codeParrain;
-  const wa = `Je te conseille ${p.nom || "ce commerce"} 😉 Crée ta carte fidélité gratuite avec mon lien${b ? ` (${nbTampons(p, b)} offert${b > 1 ? "s" : ""} à ta 1re visite)` : ""} : ${lien}`;
+  const n = Math.min(20, Math.max(1, parseInt(p.parrainTampons, 10) || 1));
+  // lien court : nfcwork.ma/f/<commerce>?ref=CODE (la page /f/<commerce>/ porte l'aperçu du commerce : logo + nom)
+  const lien = SITE + "/f/" + encodeURIComponent(p.court || p.id) + "?ref=" + c.codeParrain;
+  const wa = messageParrain(p, lien);
   return { lien, texte: `Invitez un ami avec votre lien : vous gagnez ${nbTampons(p, n)} dès sa 1re visite.`, wa: "https://wa.me/?text=" + encodeURIComponent(wa) };
 }
 function classe(env, p, base) {
@@ -323,6 +328,59 @@ async function logo(pid) {
   if (m) return new Response(Uint8Array.from(atob(m[2]), ch => ch.charCodeAt(0)), { headers: { "Content-Type": m[1], "Cache-Control": "public, max-age=3600" } });
   if (p && /^https:\/\//.test(p.logo || "")) return Response.redirect(p.logo, 302);
   return Response.redirect(SITE + "/assets/img/icons/icon-512.png", 302);
+}
+
+// 🔗 aperçu du lien de parrainage (WhatsApp, iMessage, Instagram…) : le logo du commerce centré sur un carré 512 px,
+// fond blanc (ou couleur de la carte si le logo est clair sur fond transparent) ; sans logo → l'image Kiffy
+const OG_DEFAUT = SITE + "/kiffy/icones/kiffy-512.png";
+const largeurPng = u => u && u.length > 24 ? (u[16] << 24 | u[17] << 16 | u[18] << 8 | u[19]) >>> 0 : 0;
+async function logoOg(p) {
+  const pngs = [p.logoData, p.logoPng].map(t => String(t || "").match(/^data:image\/png;base64,(.+)$/)).filter(Boolean).map(m => Uint8Array.from(atob(m[1]), ch => ch.charCodeAt(0)));
+  if (/^https:\/\/.+\.png(\?|$)/i.test(p.logo || "")) { const r = await fetch(p.logo).catch(() => null); if (r && r.ok) pngs.push(new Uint8Array(await r.arrayBuffer())); }
+  return pngs.sort((a, b) => largeurPng(b) - largeurPng(a))[0] || null;   // la meilleure qualité disponible
+}
+async function carreOg(src, S, p) {
+  const im = await pngPixels(src).catch(() => null); if (!im) return null;
+  const { w, h, bpp, px } = im, alpha = i => bpp === 4 ? px[i * 4 + 3] / 255 : 1;
+  let clairs = 0, vus = 0, transparent = false;
+  for (let i = 0; i < w * h; i += 3) { const a = alpha(i); if (a < 0.98) transparent = true; if (a > 0.5) { vus++; const o = i * bpp; if (0.299 * px[o] + 0.587 * px[o + 1] + 0.114 * px[o + 2] > 215) clairs++; } }
+  const bg = transparent && vus && clairs > vus * 0.6 ? rgb(couleur(p)) : [255, 255, 255], blanc = bg.every(v => v === 255);
+  const zone = Math.round(S * 0.76), k = Math.min(zone / w, zone / h), lw = w * k, lh = h * k, x0 = (S - lw) / 2, y0 = (S - lh) / 2;
+  const out = new Uint8Array(S * S * 3);
+  const pix = (sx, sy) => { const i = sy * w + sx, o = i * bpp, a = alpha(i); return [px[o] * a, px[o + 1] * a, px[o + 2] * a, a]; };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let acc = [0, 0, 0, 0];
+    if (k >= 1) {   // agrandissement : interpolation bilinéaire (pas d'effet « pixels »)
+      const u = (x + 0.5 - x0) / k - 0.5, v = (y + 0.5 - y0) / k - 0.5;
+      if (u > -1 && v > -1 && u < w && v < h) {
+        const ux = Math.floor(u), vy = Math.floor(v), fx = u - ux, fy = v - vy;
+        for (const [dx, dy, wt] of [[0, 0, (1 - fx) * (1 - fy)], [1, 0, fx * (1 - fy)], [0, 1, (1 - fx) * fy], [1, 1, fx * fy]]) {
+          const sx = ux + dx, sy = vy + dy; if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+          const q = pix(sx, sy); for (let c = 0; c < 4; c++) acc[c] += q[c] * wt;
+        }
+      }
+    } else {        // réduction : moyenne des pixels couverts
+      const sx0 = (x - x0) / k, sx1 = (x + 1 - x0) / k, sy0 = (y - y0) / k, sy1 = (y + 1 - y0) / k; let n = 0;
+      for (let sy = Math.max(0, Math.floor(sy0)); sy < Math.min(h, Math.ceil(sy1)); sy++) for (let sx = Math.max(0, Math.floor(sx0)); sx < Math.min(w, Math.ceil(sx1)); sx++) { const q = pix(sx, sy); for (let c = 0; c < 4; c++) acc[c] += q[c]; n++; }
+      if (n) acc = acc.map(t => t / n);
+    }
+    const d = (y * S + x) * 3, a = Math.min(1, acc[3]);
+    for (let c = 0; c < 3; c++) out[d + c] = Math.max(0, Math.min(255, Math.round(acc[c] + bg[c] * (1 - a))));
+    // fond propre : le gris très clair autour d'un logo (carré du fichier d'origine) devient blanc pur
+    if (blanc && out[d] >= 236 && out[d + 1] >= 236 && out[d + 2] >= 236) out[d] = out[d + 1] = out[d + 2] = 255;
+  }
+  return pngEncode(S, S, out);
+}
+async function ogImage(pid) {
+  const p = await lire("fidProgrammes/" + propre(pid, 60)).catch(() => null);
+  if (!p) return Response.redirect(OG_DEFAUT, 302);
+  const cache = typeof caches !== "undefined" ? caches.default : null, cle = `https://cache.nfcwork.ma/og/v1/${propre(p.id, 60)}/${vLogo(p)}/${couleur(p).slice(1)}`;
+  if (cache) { const r = await cache.match(cle); if (r) return r; }
+  const src = await logoOg(p), png = src && await carreOg(src, 512, p).catch(() => null);
+  if (!png) return Response.redirect(OG_DEFAUT, 302);
+  const rep = new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400", ...cors() } });
+  if (cache) await cache.put(cle, rep.clone()).catch(() => {});
+  return rep;
 }
 
 /* =========================================================
