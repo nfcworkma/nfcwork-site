@@ -711,3 +711,23 @@ exports.kiffyAnnivPoints = onSchedule({ schedule: "10 9 * * *", timeZone: "Afric
   }
   console.log("anniversaires (points) :", n);
 });
+
+/* ---------- 12) 👥 cartes employés nfcwork.ma/p/<société>/<prénom-nom> : aperçus WhatsApp (pages générées par GitHub Actions) ---------- */
+// ne réagit qu'aux fiches settings/page-<société> dont l'équipe visible dans l'aperçu change (nom, poste, magasin, photo, pause…)
+const cleEquipe = d => {
+  try {
+    const j = JSON.parse((d && d.json) || "{}"), l = (Array.isArray(j.employes) ? j.employes : []).filter(e => e && e.id && e.actif !== false);
+    if (!l.length || j.actif === false) return "sans";
+    return JSON.stringify([j.equipeNom || j.entreprise || j.nom || "", l.some(e => !e.og) ? j.photo || "" : "", l.map(e => [e.id, e.prenom, e.nom, e.poste, e.ville, e.lieu, e.og])]);
+  } catch (e) { return "sans"; }
+};
+exports.pagesEquipeApercus = onDocumentWritten({ document: "settings/{id}", region: REGION, secrets: [GITHUB_APERCUS], maxInstances: 2 }, async ev => {
+  if (!/^page-[a-z0-9-]+$/.test(ev.params.id)) return;   // photos, listes, réglages… : rien à faire
+  const a = ev.data.before.exists ? ev.data.before.data() : null, n = ev.data.after.exists ? ev.data.after.data() : null;
+  if (cleEquipe(a) === cleEquipe(n)) return;
+  const page = ev.params.id.slice(5), raison = `${page} : équipe modifiée`;
+  const r = await fetch("https://api.github.com/repos/nfcworkma/nfcwork-site/dispatches", { method: "POST",
+    headers: { Authorization: "Bearer " + GITHUB_APERCUS.value(), Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "nfcwork-functions" },
+    body: JSON.stringify({ event_type: "apercus-employes", client_payload: { page, raison } }) }).catch(e => ({ status: 0, e }));
+  console.log("aperçus employés", raison, "→ GitHub", r.status);   // 204 = tâche lancée (jamais le jeton dans les journaux)
+});

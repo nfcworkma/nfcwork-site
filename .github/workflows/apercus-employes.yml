@@ -1,0 +1,42 @@
+# Aperçus WhatsApp / iMessage des cartes employés : nfcwork.ma/p/<société>/<prénom-nom>/ (photo + « Prénom Nom · Société »)
+# Déclenché quand l'équipe d'une société change dans l'Espace : la Cloud Function pagesEquipeApercus envoie un
+# « repository_dispatch » apercus-employes. Lancement manuel aussi possible : Actions → « Aperçus des cartes employés » → Run workflow.
+# Ne committe que s'il y a un vrai changement, et UNIQUEMENT des fichiers p/<société>/<employé>/(index.html | og-….jpg/png/webp).
+name: Aperçus des cartes employés
+
+on:
+  repository_dispatch:
+    types: [apercus-employes]
+  workflow_dispatch:
+
+concurrency:
+  group: apercus-employes
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  apercus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pages d'aperçu
+        env:
+          RAISON: ${{ github.event.client_payload.raison || 'lancement manuel' }}
+        run: |
+          echo "Raison : $RAISON"
+          node .github/scripts/apercus-employes.mjs . "$RUNNER_TEMP/chemins.txt" "$RUNNER_TEMP/message.txt"
+      - name: Publier si quelque chose a changé
+        run: |
+          if [ ! -s "$RUNNER_TEMP/chemins.txt" ]; then echo "Rien n'a changé : aucun commit"; exit 0; fi
+          # 🔒 seulement p/<société>/<employé>/…, jamais p/<société>/index.html ni un autre fichier du site
+          MOTIF='^p/[a-z0-9-]{1,60}/[a-z0-9-]{1,60}/(index\.html|og-[a-z0-9]{3,16}\.(jpg|png|webp))$'
+          if grep -qvE "$MOTIF" "$RUNNER_TEMP/chemins.txt"; then echo "::error::Chemin inattendu, rien n'est publié"; cat "$RUNNER_TEMP/chemins.txt"; exit 1; fi
+          xargs -a "$RUNNER_TEMP/chemins.txt" git add -A --
+          if git diff --cached --name-only | grep -qvE "$MOTIF"; then echo "::error::Fichier inattendu dans le commit, rien n'est publié"; exit 1; fi
+          git diff --cached --quiet && { echo "Rien n'a changé : aucun commit"; exit 0; }
+          git -c user.name="NFC WORK (robot)" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -F "$RUNNER_TEMP/message.txt"
+          git log -1 --format="%s"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep 5; done; exit 1

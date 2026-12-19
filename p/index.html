@@ -139,6 +139,17 @@ a:active,button:active{transform:scale(.98)}
 @keyframes sheen{0%{left:-60%}55%{left:135%}100%{left:135%}}
 @media(prefers-reduced-motion:reduce){.hero-cta::after{display:none}}
 /* ===== ordinateur : vraie mise en page large (hero pleine largeur + 2 colonnes) ===== */
+/* ===== cartes employés : nfcwork.ma/p/<société>/<prénom-nom> (photo ronde + petit logo, équipe sur le profil) ===== */
+.av.emp{position:relative}
+.av.emp .bdg{position:absolute;right:-2px;bottom:4px;width:44px;height:44px;border-radius:50%;background:#fff;border:3px solid var(--bg);display:grid;place-items:center;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.av.emp .bdg img{width:78%;height:78%;border:0;border-radius:0;padding:0;object-fit:contain;background:none}
+.loc{text-align:center;color:var(--muted);font-size:14px;margin-top:6px}
+.team .ht{font-weight:700;margin-bottom:12px}
+.tm{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px}
+.tmi{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:12px 8px;border-radius:14px;background:var(--bg);border:1px solid var(--line);color:var(--fg);text-decoration:none;min-width:0}
+.tmi .tav{width:66px;height:66px;border-radius:50%;overflow:hidden;background:#fff;border:2px solid var(--accent);flex:none}
+.tmi .tav img{width:100%;height:100%;object-fit:cover;display:block}.tmi .tav.contain img{object-fit:contain;padding:7px}
+.tmi b{font-size:13.5px;font-weight:600;line-height:1.25;word-break:break-word}.tmi small{font-size:12px;color:var(--muted);line-height:1.3}
 @media(min-width:860px){
   body.rdv-page .wrap{max-width:none;padding-left:0;padding-right:0}
   body.rdv-page .hero{min-height:min(60vh,520px)}
@@ -170,6 +181,9 @@ a:active,button:active{transform:scale(.98)}
   const qs = new URLSearchParams(location.search);
   let slug = (qs.get("s") || "").toLowerCase().replace(/[^a-z0-9-]/g, "");
   const mp = location.pathname.match(/^\/p\/([a-z0-9-]+)\/?$/i); if (!slug && mp) slug = mp[1].toLowerCase();
+  // carte d'un employé : nfcwork.ma/p/<société>/<prénom-nom> (404.html renvoie ici avec ?s=<société>&e=<prénom-nom>)
+  let emp = (qs.get("e") || "").toLowerCase().replace(/[^a-z0-9-]/g, "");
+  const me = location.pathname.match(/^\/p\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/i); if (!slug && me) { slug = me[1].toLowerCase(); emp = me[2].toLowerCase(); }
   const apercu = qs.has("apercu");
   const CLE = "nfcwork-page-" + slug;
 
@@ -230,9 +244,9 @@ a:active,button:active{transform:scale(.98)}
     imgs[id] = d; try { if (box) box.put(k, new Response(d)); } catch (e) {}
     return d;
   }
-  function remplir() { document.querySelectorAll("img[data-img]").forEach(async el => { const s = await photo(el.dataset.img); if (s) el.src = s; else if (el.closest(".av")) el.parentNode.innerHTML = `<div>${esc((P.nom || "?").trim().charAt(0).toUpperCase())}</div>`; else el.remove(); }); }
+  function remplir() { document.querySelectorAll("img[data-img]").forEach(async el => { const s = await photo(el.dataset.img); if (s) el.src = s; else if (el.closest(".av") && !el.closest(".bdg")) el.parentNode.innerHTML = `<div>${esc((P.nom || "?").trim().charAt(0).toUpperCase())}</div>`; else el.remove(); }); }
 
-  let P = null;
+  let P = null, EMP = null, SOC = null;
   function theme() {
     const t = THEMES[P.theme] || THEMES.nuit, r = document.documentElement.style;
     r.setProperty("--bg", t.bg); r.setProperty("--surf", t.surf); r.setProperty("--surf2", t.surf2); r.setProperty("--line", t.line); r.setProperty("--fg", t.fg); r.setProperty("--muted", t.muted);
@@ -266,6 +280,56 @@ a:active,button:active{transform:scale(.98)}
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([l.join("\r\n")], { type: "text/vcard" })); a.download = (slug || "contact") + ".vcf"; document.body.appendChild(a); a.click(); a.remove();
   }
 
+  // ---------- carte d'un employé : tout le profil de la société, avec sa photo, son nom, son poste, son magasin et ses contacts ----------
+  const nomEmp = e => [e.prenom, e.nom].map(x => String(x || "").trim()).filter(Boolean).join(" ");
+  const sansAcc = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  function employe(S) {
+    const E = (Array.isArray(S.employes) ? S.employes : []).find(x => x && x.id === emp);
+    if (!E || (!apercu && E.actif === false)) { P = S; theme(); etat(E ? T("Carte momentanément indisponible", "البطاقة متوقفة مؤقتاً") : T("Page introuvable", "الصفحة ما كايناش"), E ? T("Merci de réessayer un peu plus tard.", "عاود من بعد شوية.") : T("Vérifiez le lien.", "تأكد من الرابط.")); return null; }
+    EMP = E; SOC = S;
+    const lieux = Array.isArray(S.lieux) ? S.lieux.slice() : [], k = sansAcc(E.lieu), i = k ? lieux.findIndex(L => L && sansAcc(L.nom) === k) : -1;
+    if (i > 0) lieux.unshift(lieux.splice(i, 1)[0]);   // son magasin en premier
+    return Object.assign({}, S, { type: "profil", nom: nomEmp(E) || "?", fonction: String(E.poste || "").trim(), entreprise: String(S.equipeNom || S.entreprise || S.nom || "").trim(), bio: "",
+      photo: E.photo || S.photo || "", photoContain: E.photo ? false : !!S.photoContain, lieux, equipeSurProfil: false,
+      tel: E.tel || S.tel || "", whatsapp: E.whatsapp || (E.tel ? "" : S.whatsapp || ""), email: E.email || S.email || "" });
+  }
+  // l'équipe sur le profil principal (seulement si la société l'a choisi)
+  function equipe() {
+    if (EMP || !P.equipeSurProfil) return "";
+    const l = (Array.isArray(P.employes) ? P.employes : []).filter(e => e && e.id && e.actif !== false);
+    if (!l.length) return "";
+    return `<div class="card team"><div class="ht">👥 ${T("Notre équipe", "الفريق ديالنا")}</div><div class="tm">${l.map(e => { const ph = e.photo || P.photo;
+      return `<a class="tmi" href="/p/${esc(slug)}/${esc(e.id)}"><span class="tav${e.photo ? "" : " contain"}">${ph ? `<img data-img="${esc(ph)}" alt="">` : ""}</span><b>${esc(nomEmp(e))}</b>${e.poste ? `<small>${esc(e.poste)}</small>` : ""}</a>`; }).join("")}</div></div>`;
+  }
+  // vCard de l'employé : la photo (JPEG) est préparée à l'affichage pour que le clic reste immédiat sur iPhone
+  let vcfPhoto = "";
+  async function photoVcf() {
+    vcfPhoto = "";
+    try {
+      const src = await photo(P.photo); if (!src) return;
+      const im = await new Promise((ok, ko) => { const x = new Image(); x.onload = () => ok(x); x.onerror = ko; x.src = src; });
+      const N = 320, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, N, N);
+      const r = (P.photoContain ? Math.min : Math.max)(N / im.width, N / im.height) * (P.photoContain ? 0.86 : 1), w = im.width * r, h = im.height * r;
+      g.drawImage(im, (N - w) / 2, (N - h) / 2, w, h);
+      vcfPhoto = c.toDataURL("image/jpeg", 0.85).split(",")[1] || "";
+    } catch (e) {}
+  }
+  function vcardEmploye() {
+    const v = s => String(s || "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/([,;])/g, "\\$1");
+    const plier = l => l.length <= 75 ? l : l.match(/.{1,74}/g).join("\r\n ");
+    const tel = waNum(P.tel), wa = waNum(P.whatsapp), L0 = (P.lieux || []).find(x => x && x.adresse);
+    const l = ["BEGIN:VCARD", "VERSION:3.0", `N:${v(EMP.nom)};${v(EMP.prenom)};;;`, "FN:" + v(P.nom)];
+    if (P.entreprise) l.push("ORG:" + v(P.entreprise)); if (P.fonction) l.push("TITLE:" + v(P.fonction));
+    if (tel) l.push("TEL;TYPE=CELL:+" + tel); if (wa && wa !== tel) l.push("TEL;TYPE=CELL:+" + wa);
+    if (P.email) l.push("EMAIL;TYPE=INTERNET:" + P.email);
+    if (L0) l.push("ADR;TYPE=WORK:;;" + v(L0.adresse) + ";;;;");
+    l.push("URL:" + location.origin + "/p/" + slug + "/" + emp);
+    if (vcfPhoto) l.push("PHOTO;ENCODING=b;TYPE=JPEG:" + vcfPhoto);
+    l.push("END:VCARD");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([l.map(plier).join("\r\n")], { type: "text/vcard" })); a.download = emp + ".vcf"; document.body.appendChild(a); a.click(); a.remove();
+  }
+
   function profil() {
     const wa = waNum(P.whatsapp || P.tel), tel = waNum(P.tel), quick = [];
     if (tel) quick.push(`<a class="q" href="tel:+${tel}">${I.tel}${T("Appeler", "اتصال")}</a>`);
@@ -276,8 +340,8 @@ a:active,button:active{transform:scale(.98)}
     const liens = (P.liens || []).filter(x => x && x.titre && x.url);
     const lieuxAff = (P.lieux && P.lieux.length ? P.lieux : (P.adresse || P.maps ? [{ nom: "", adresse: P.adresse, maps: P.maps }] : []));
     const lieuxHoraires = lieuxAff.some(L => aUnHoraire(L.horaires));
-    app.innerHTML = `${brand}<div class="av${P.photoContain ? " contain" : ""}">${P.photo ? `<img data-img="${esc(P.photo)}" alt="">` : `<div>${esc((P.nom || "?").trim().charAt(0).toUpperCase())}</div>`}</div>
-      <h1>${esc(P.nom || "")}</h1>${P.fonction || P.entreprise ? `<div class="co">${esc([P.fonction, P.entreprise].filter(Boolean).join(" · "))}</div>` : ""}
+    app.innerHTML = `${brand}<div class="av${P.photoContain ? " contain" : ""}${EMP ? " emp" : ""}">${P.photo ? `<img data-img="${esc(P.photo)}" alt="">` : `<div>${esc((P.nom || "?").trim().charAt(0).toUpperCase())}</div>`}${EMP && EMP.photo && SOC.photo ? `<span class="bdg"><img data-img="${esc(SOC.photo)}" alt=""></span>` : ""}</div>
+      <h1>${esc(P.nom || "")}</h1>${P.fonction || P.entreprise ? `<div class="co">${esc([P.fonction, P.entreprise].filter(Boolean).join(" · "))}</div>` : ""}${EMP && (EMP.ville || EMP.lieu) ? `<p class="loc">📍 ${esc(EMP.ville || EMP.lieu)}</p>` : ""}
       ${tags.length ? `<div class="pills">${tags.map(t => `<span class="pill">${esc(t)}</span>`).join("")}</div>` : ""}
       ${P.bio ? `<p class="bio">${esc(P.bio)}</p>` : ""}
       ${quick.length ? `<div class="quick" style="--n:${quick.length}">${quick.join("")}</div>` : ""}
@@ -297,8 +361,9 @@ a:active,button:active{transform:scale(.98)}
       ${lieuxAff.map(L => { const m = L.maps ? url(L.maps) : L.adresse ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(L.adresse) : ""; const adr = (!m && !L.adresse) ? "" : row(m || "#", "pin", L.nom || T("Adresse", "العنوان"), L.adresse || T("Voir la localisation", "شوف الموقع")); const sch = lieuxHoraires ? horairesDe(L.horaires, L.nom ? (T("Horaires", "أوقات") + " · " + L.nom) : null) : ""; return adr + sch; }).join("")}
       ${(P.docs || []).filter(d => d && (d.url || d.id)).map(d => d.id ? `<a class="row" href="#" data-pdf="${esc(d.id)}">${I.doc}<div><b>${esc(d.titre || T("Document (PDF)", "وثيقة PDF"))}</b><span>PDF</span></div>${I.ar}</a>` : row(url(d.url), "doc", d.titre || T("Document (PDF)", "وثيقة PDF"), "PDF")).join("")}
       ${(P.galerie || []).length ? `<div class="gal">${P.galerie.map(id => `<img data-img="${esc(id)}" alt="">`).join("")}</div>` : ""}
-      ${pied()}`;
-    document.getElementById("vcf").onclick = vcard;
+      ${equipe()}${pied()}`;
+    document.getElementById("vcf").onclick = EMP ? vcardEmploye : vcard;
+    if (EMP) photoVcf();
   }
   function avis() {
     const lien = url(P.lienGoogle);
@@ -731,13 +796,15 @@ a:active,button:active{transform:scale(.98)}
     P = data || {};
     if (!apercu && P.actif === false) { etat(T("Service momentanément indisponible", "الخدمة متوقفة مؤقتاً"), T("Merci de réessayer un peu plus tard.", "عاود من بعد شوية.")); return; }
     if (!apercu && P.expire) { const d = new Date(), j = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; if (j > String(P.expire)) { etat("Service momentanément indisponible", "Merci de réessayer un peu plus tard."); return; } }
+    if (emp && !(P = employe(P))) return;
     theme();
     if (!apercu && window.NFCW_PREAVIS && P.expire) NFCW_PREAVIS(P.preavis, P.expire);
-    if (!apercu && window.NFCW_VUE && !/^demo-/.test(slug)) NFCW_VUE("page", slug);
+    if (!apercu && window.NFCW_VUE && !/^demo-/.test(slug)) NFCW_VUE("page", emp ? slug + "--" + emp : slug);
     document.title = (P.nom || "NFC WORK") + (P.fonction ? " · " + P.fonction : "");
     if (!apercu) majIcone();
     ({ profil, avis, wifi, liens, rdv }[P.type] || profil)();
     remplir();
+    if (EMP && !apercu && window.parent === window && /^\/p\/?$/.test(location.pathname)) try { history.replaceState(null, "", "/p/" + slug + "/" + emp + location.hash); } catch (e) {}   // l'adresse courte, à partager
   }
 
   async function charger() {
@@ -750,7 +817,7 @@ a:active,button:active{transform:scale(.98)}
     if (memo) { try { rendre(JSON.parse(memo)); } catch (e) {} }
     try {
       const [f, c] = await Promise.all([lireDoc("page-" + slug), lireDoc("coupures").catch(() => null)]);
-      if (!f) { try { const rd = await lireDoc("predir-" + slug); const to = rd && rd.to && rd.to.stringValue; if (to && to !== slug) { location.replace("/p/" + to); return; } } catch (e) {} if (!P) etat("Page introuvable", "Vérifiez le lien ou contactez NFC WORK."); return; }
+      if (!f) { try { const rd = await lireDoc("predir-" + slug); const to = rd && rd.to && rd.to.stringValue; if (to && to !== slug) { location.replace("/p/" + to + (emp ? "/" + emp : "")); return; } } catch (e) {} if (!P) etat("Page introuvable", "Vérifiez le lien ou contactez NFC WORK."); return; }
       const j = (f.json && f.json.stringValue) || "{}";
       const data = JSON.parse(j);
       try { const cp = JSON.parse((c && c.json && c.json.stringValue) || "{}")[slug]; if (cp && (cp.actif === false || cp.expire)) { if (cp.actif === false) data.actif = false; if (cp.expire) data.expire = cp.expire; if (cp.preavis) data.preavis = cp.preavis; } } catch (e) {}
@@ -775,7 +842,7 @@ a:active,button:active{transform:scale(.98)}
     } catch (x) { if (w) w.close(); }
   });
   window.addEventListener("message", e => { if (e.origin === location.origin && e.data && e.data.type === "nfcwork-page-apercu") { Object.assign(imgs, e.data.images || {}); rendre(e.data.page); } });
-  if (apercu && window.parent !== window) { etat("", ""); window.parent.postMessage({ type: "nfcwork-page-pret" }, location.origin); } else charger();
+  if (apercu && window.parent !== window && !emp) { etat("", ""); window.parent.postMessage({ type: "nfcwork-page-pret" }, location.origin); } else charger();
 })();
 </script>
 </body>

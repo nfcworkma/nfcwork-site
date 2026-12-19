@@ -51,7 +51,7 @@
       if (liste.length === 1 && !location.hash.startsWith("#e=")) history.replaceState(null, "", "#e=" + liste[0].slug);
       route(); return;
     }
-    await chargerListe(); route();
+    await chargerListe(); await amorcer().catch(e => console.warn("amorce", e)); route();
   });
   let PROPRIO = null;
   function renderLogin() {
@@ -97,6 +97,211 @@
     const data = await jpeg(f, max || 700, cible || 300000), id = rid();
     await db.doc("settings/mimg-" + id).set({ data, page: P.slug, maj: NOW() });
     IMG[id] = data; return id;
+  }
+
+  /* ---------- 👥 employés d'une société : cartes nfcwork.ma/p/<société>/<prénom-nom> ----------
+     Rangés dans la fiche de la société (settings/page-<société>, champ « employes ») : la carte d'un employé reprend en direct
+     tout le profil (logo, couleurs, horaires, réseaux, magasins, galerie). Son lien (id) ne change jamais, même après un renommage.
+     Ce qui se fait dans cette partie est enregistré tout de suite (sans toucher aux autres modifications pas encore enregistrées). */
+  const EQ = ["employes", "equipeNom", "equipeSurProfil", "amorce"];
+  const lienEmp = (s, id) => SITE + "/p/" + s + "/" + id;
+  const nomEmp = e => [e.prenom, e.nom].map(x => String(x || "").trim()).filter(Boolean).join(" ");
+  const sansAcc = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const court = s => String(s || "").trim().replace(/^magasin\s+/i, "").toLowerCase().replace(/(^|[\s'’-])(\S)/g, (m, a, b) => a + b.toUpperCase());
+  // relit la fiche sur le serveur, applique fn(json), réécrit ; P et « saved » suivent, le reste de la fiche garde son état
+  async function majEquipe(fn) {
+    const ref = db.doc("settings/page-" + P.slug);
+    let d = await ref.get({ source: "server" }).catch(() => null);
+    if (!d || !d.exists) d = await ref.get();
+    if (!d.exists) throw new Error("page introuvable");
+    const dd = d.data(), j = JSON.parse(dd.json || "{}");
+    if (fn(j) === false) return false;
+    const doc = { json: JSON.stringify(j), v: String(Date.now()), maj: NOW(), par: user.email };
+    if (dd.ownerEmail) doc.ownerEmail = dd.ownerEmail;
+    await ref.set(doc);
+    const b = saved ? JSON.parse(saved) : {};
+    for (const k of EQ) if (k in j) { P[k] = j[k]; b[k] = j[k]; } else { delete P[k]; delete b[k]; }
+    saved = JSON.stringify(b);
+    return true;
+  }
+  // 📷 photo → WebP sans métadonnées (le canvas ne recopie ni EXIF ni GPS). Safari / iPhone ne sait pas écrire de WebP :
+  // on passe alors par l'encodeur libwebp de Google (espace/lib/webp), chargé seulement dans ce cas.
+  async function versWebp(c, q) {
+    let o; const d = c.toDataURL("image/webp", q);
+    if (d.startsWith("data:image/webp")) o = Uint8Array.from(atob(d.split(",")[1]), x => x.charCodeAt(0));
+    else { const { default: webp } = await import("./lib/webp/encode.js"); o = await webp(c.getContext("2d").getImageData(0, 0, c.width, c.height), Math.round(q * 100)); }
+    o = imageSeule(o);
+    let t = ""; for (let i = 0; i < o.length; i += 0x8000) t += String.fromCharCode.apply(null, o.subarray(i, i + 0x8000));
+    return "data:image/webp;base64," + btoa(t);
+  }
+  // WebP : on ne garde que le bloc de l'image (« VP8 ») — ni profil couleur, ni EXIF, ni XMP
+  function imageSeule(b) {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    for (let i = 12; i + 8 <= b.length;) {
+      const id = String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]), n = v.getUint32(i + 4, true);
+      if (id === "VP8 ") { const out = new Uint8Array(20 + n + (n & 1)); out.set(b.subarray(0, 12)); out.set(b.subarray(i, i + 8 + n), 12); new DataView(out.buffer).setUint32(4, out.length - 8, true); return out; }
+      i += 8 + n + (n & 1);
+    }
+    return b;
+  }
+  const blobImage = b => new Promise((ok, ko) => { const u = URL.createObjectURL(b), i = new Image(); i.onload = () => { URL.revokeObjectURL(u); ok(i); }; i.onerror = () => { URL.revokeObjectURL(u); ko(new Error("illisible")); }; i.src = u; });
+  const carre = (im, n) => { const c = document.createElement("canvas"); c.width = c.height = n; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, n, n); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, n, n); return c; };
+  // la photo de l'employé (WebP 600×600) + sa vignette pour l'aperçu WhatsApp (JPEG 400×400, le format que WhatsApp affiche partout)
+  async function photoEmploye(f) {
+    const r = await window.NFCW_RECADRER(f, "logo", { photo: true, titre: "📷 Photo de l’employé", aide: "Glissez la photo avec le doigt et zoomez : ce qui est dans le rond sera affiché.", bouton: "✅ Utiliser cette photo" });
+    if (!r) return null;
+    const im = await blobImage(r.blob);
+    return { webp: await versWebp(carre(im, 600), 0.8), og: carre(im, 400).toDataURL("image/jpeg", 0.82) };
+  }
+
+  function equipeHtml() {
+    if (!saved) return `<section class="sec paper stack" data-adm><h3>👥 Employés</h3><p class="muted" style="margin:0;font-size:13px">Enregistrez d’abord la fiche, puis ajoutez les employés.</p></section>`;
+    const L = Array.isArray(P.employes) ? P.employes : [];
+    return `<section class="sec paper stack" data-adm id="equipe"><h3>👥 Employés (${L.length})</h3>
+      <p class="muted" style="margin:0;font-size:13px">Chaque employé a sa carte : <b>nfcwork.ma/p/${esc(P.slug)}/prénom-nom</b>. Elle reprend tout ce profil (logo, couleurs, horaires, réseaux, magasins, galerie). Ici, tout est enregistré tout de suite.</p>
+      <button class="btn primary" data-act="emp-ajouter">＋ Ajouter un employé</button>
+      ${L.length ? `<div class="elist">${L.map(empLigne).join("")}</div>` : ""}
+      <label class="f">Nom de la société sur les cartes employés<input data-eq="equipeNom" value="${esc(P.equipeNom || "")}" placeholder="${esc(P.entreprise || P.nom || "")}" maxlength="60"></label>
+      <label class="check"><input type="checkbox" data-eq="equipeSurProfil" ${P.equipeSurProfil ? "checked" : ""}> Afficher l’équipe sur le profil principal</label></section>`;
+  }
+  function empLigne(e) {
+    const off = e.actif === false, id = esc(e.id), ph = e.photo || P.photo;
+    return `<div class="emp${off ? " off" : ""}"><div class="emph"><span class="ph${e.photo ? "" : " logo"}">${ph ? imgTag(ph) : "👤"}</span><span class="tx"><b>${esc(nomEmp(e))}</b>${off ? ` <span class="pill" style="color:var(--warn)">⏸ En pause</span>` : ""}
+        <div class="muted" style="font-size:13px">${esc([e.poste, e.ville || court(e.lieu)].filter(Boolean).join(" · "))}</div><div class="u">${esc(lienEmp(P.slug, e.id).replace(/^https?:\/\//, ""))}</div></span></div>
+      <div class="acts"><button class="btn sm primary" data-act="emp-copier" data-id="${id}">📋 Copier le lien</button><button class="btn sm" data-act="emp-apercu" data-id="${id}">👀 Aperçu</button>
+        <button class="btn sm" data-act="emp-qr" data-id="${id}">⬇️ QR (PNG)</button><button class="btn sm" data-act="emp-modifier" data-id="${id}">✏️ Modifier</button>
+        <button class="btn sm" data-act="emp-pause" data-id="${id}">${off ? "▶️ Réactiver" : "⏸ Mettre en pause"}</button><button class="btn sm danger" data-act="emp-suppr" data-id="${id}">🗑 Supprimer</button></div></div>`;
+  }
+  async function actionEmp(a, id, b) {
+    if (a === "emp-ajouter") { formEmp(null); return; }
+    const e = (P.employes || []).find(x => x && x.id === id); if (!e) return;
+    const L = lienEmp(P.slug, e.id);
+    if (a === "emp-copier") { try { await navigator.clipboard.writeText(L); toast("📋 Lien copié : " + L.replace(/^https?:\/\//, "")); } catch (x) { prompt("Copiez :", L); } }
+    if (a === "emp-apercu") apercuEmp(e);
+    if (a === "emp-qr") qrPng(L, "QR-" + P.slug + "-" + e.id, 2000);
+    if (a === "emp-modifier") formEmp(e);
+    if (a === "emp-pause") {
+      b.disabled = true;
+      try { const on = e.actif === false; if (!await majEquipe(j => { const x = (j.employes || []).find(y => y && y.id === id); if (!x) return false; x.actif = on; })) { toast("Cet employé n’existe plus."); }
+        renderEdit(); toast(on ? "▶️ Carte de " + nomEmp(e) + " réactivée" : "⏸ Carte de " + nomEmp(e) + " en pause (son lien affiche « indisponible »)", true); }
+      catch (x) { b.disabled = false; erreur(x); }
+    }
+    if (a === "emp-suppr") {
+      if (!confirm(`Supprimer « ${nomEmp(e)} » ?\nSa carte et son lien (${L.replace(/^https?:\/\//, "")}) ne marcheront plus.\n\nPour l’arrêter un moment, utilisez plutôt « Mettre en pause ».`)) return;
+      b.disabled = true;
+      try { let ids = []; await majEquipe(j => { const k = (j.employes || []).findIndex(y => y && y.id === id); if (k < 0) return false; ids = [j.employes[k].photo, j.employes[k].og]; j.employes.splice(k, 1); });
+        await Promise.all(ids.filter(Boolean).map(i => db.doc("settings/mimg-" + i).delete().catch(() => {})));
+        renderEdit(); toast("🗑 " + nomEmp(e) + " supprimé(e)."); }
+      catch (x) { b.disabled = false; erreur(x); }
+    }
+  }
+  function apercuEmp(e) {
+    const d = document.createElement("div"); d.className = "modal";
+    d.innerHTML = `<div class="box" style="max-width:460px"><div class="row between" style="margin-bottom:8px"><b>👀 ${esc(nomEmp(e))}${e.actif === false ? " (en pause)" : ""}</b><button class="btn sm ghost" data-fermer>Fermer</button></div><iframe class="apercu" src="/p/?apercu=1&s=${encodeURIComponent(P.slug)}&e=${encodeURIComponent(e.id)}"></iframe></div>`;
+    document.body.appendChild(d);
+    d.addEventListener("click", x => { if (x.target === d || x.target.closest("[data-fermer]")) d.remove(); });
+  }
+  function formEmp(e) {
+    const F = Object.assign({ prenom: "", nom: "", poste: "", lieu: "", ville: "", tel: "", whatsapp: "", email: "", photo: "", og: "" }, e || {});
+    let neuve = null, retirer = false;
+    const lieux = (P.lieux || []).map(x => String((x && x.nom) || "").trim()).filter(Boolean);
+    if (F.lieu && !lieux.some(n => sansAcc(n) === sansAcc(F.lieu))) lieux.push(F.lieu);
+    const v = k => esc(F[k] || "");
+    const d = document.createElement("div"); d.className = "modal";
+    d.innerHTML = `<div class="box"><div class="row between" style="margin-bottom:12px;flex-wrap:nowrap;gap:10px"><h2 style="margin:0;font-size:20px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${e ? "✏️ " + esc(nomEmp(e)) : "＋ Nouvel employé"}</h2><button type="button" class="btn sm ghost" data-fermer style="flex:none">Fermer</button></div>
+      <form class="stack" id="ef" novalidate>
+        <div class="photo"><div class="pv" id="epv"></div><div class="stack" style="gap:6px">
+          <label class="btn sm primary">🖼 Photo de la galerie<input type="file" accept="image/*" hidden data-ephoto></label>
+          <label class="btn sm">📸 Prendre une photo<input type="file" accept="image/*" capture="environment" hidden data-ephoto></label>
+          <button type="button" class="btn sm ghost" id="eret">Retirer la photo</button></div></div>
+        <p class="muted" style="margin:0;font-size:12.5px">Sans photo, sa carte montre le logo de la société.</p>
+        <div class="grid2"><label class="f">Prénom<input name="prenom" value="${v("prenom")}" maxlength="40" autocomplete="off" autocapitalize="words"></label><label class="f">Nom<input name="nom" value="${v("nom")}" maxlength="40" autocomplete="off" autocapitalize="words"></label></div>
+        <label class="f">Poste<input name="poste" value="${v("poste")}" maxlength="60" placeholder="Responsable boutique" autocapitalize="sentences"></label>
+        <label class="f">Magasin (mis en premier sur sa carte)<select name="lieu"><option value="">— Aucun en particulier</option>${lieux.map(n => `<option value="${esc(n)}" ${sansAcc(n) === sansAcc(F.lieu) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+        <label class="f">Magasin / ville écrit sous son nom<input name="ville" value="${v("ville")}" maxlength="60" placeholder="Kénitra"></label>
+        <div class="eyebrow" style="margin-top:4px">Contact de l’employé (facultatif : sinon ceux de la société)</div>
+        <div class="grid2"><label class="f">Téléphone<input name="tel" value="${v("tel")}" type="tel" inputmode="tel" maxlength="30" placeholder="${esc(P.tel || "06…")}"></label><label class="f">WhatsApp<input name="whatsapp" value="${v("whatsapp")}" type="tel" inputmode="tel" maxlength="30" placeholder="${esc(P.whatsapp || P.tel || "06…")}"></label></div>
+        <label class="f">E-mail<input name="email" value="${v("email")}" type="email" inputmode="email" autocapitalize="off" autocomplete="off" maxlength="80" placeholder="${esc(P.email || "")}"></label>
+        <div class="muted" id="elien" style="font-size:13px;word-break:break-all"></div>
+        <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px"><button type="button" class="btn ghost" data-fermer>Annuler</button><button class="btn primary" id="eok">💾 Enregistrer</button></div>
+      </form></div>`;
+    document.body.appendChild(d);
+    const f = $("#ef", d), val = n => String(f.elements[n].value || "").trim();
+    const majPhoto = () => {
+      const src = neuve ? neuve.webp : (!retirer && F.photo) ? IMG[F.photo] : "", logo = !src && P.photo;
+      $("#epv", d).innerHTML = src ? `<img src="${src}" alt="">` : logo ? `<img data-img="${esc(P.photo)}" ${IMG[P.photo] ? `src="${IMG[P.photo]}"` : ""} alt="" style="object-fit:contain;background:#fff;padding:6px">` : "👤";
+      if (!src && !neuve && !retirer && F.photo) img(F.photo).then(() => { if (!neuve && !retirer) majPhoto(); });
+      if (logo && !IMG[P.photo]) img(P.photo);
+      $("#eret", d).hidden = !(neuve || (!retirer && F.photo));
+    };
+    const majLien = () => { const id = e ? e.id : (slugify(val("prenom") + " " + val("nom")) || "prenom-nom"); $("#elien", d).innerHTML = `🔗 nfcwork.ma/p/${esc(P.slug)}/<b>${esc(id)}</b>${e ? " · ce lien ne change jamais" : ""}`; };
+    majPhoto(); majLien();
+    const fermer = () => { if (!d.isConnected) return; d.remove(); };
+    d.addEventListener("click", x => { if (x.target === d || x.target.closest("[data-fermer]")) fermer(); });
+    f.addEventListener("input", x => { if (x.target.name === "prenom" || x.target.name === "nom") majLien(); });
+    f.elements.lieu.addEventListener("change", () => { const vi = f.elements.ville; if (!vi.value.trim() || vi.dataset.auto === "1") { vi.value = court(f.elements.lieu.value); vi.dataset.auto = "1"; } });
+    f.elements.ville.addEventListener("input", () => { f.elements.ville.dataset.auto = ""; });
+    $("#eret", d).onclick = () => { neuve = null; retirer = true; majPhoto(); };
+    d.addEventListener("change", async x => {
+      const t = x.target; if (!t.hasAttribute("data-ephoto") || !t.files || !t.files.length) return;
+      const fi = t.files[0]; t.value = "";
+      try { const r = await photoEmploye(fi); if (r) { neuve = r; retirer = false; majPhoto(); } }
+      catch (er) { console.error(er); toast("Photo illisible : faites une capture d’écran de la photo, puis réessayez.", true); }
+    });
+    f.onsubmit = async x => {
+      x.preventDefault();
+      const champs = { prenom: val("prenom"), nom: val("nom"), poste: val("poste"), lieu: val("lieu"), ville: val("ville"), tel: val("tel"), whatsapp: val("whatsapp"), email: val("email") };
+      if (!champs.prenom || !champs.nom) { toast("Écrivez le prénom et le nom."); (champs.prenom ? f.elements.nom : f.elements.prenom).focus(); return; }
+      if (champs.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(champs.email)) { toast("E-mail invalide."); f.elements.email.focus(); return; }
+      const ok = $("#eok", d); ok.disabled = true; ok.textContent = "Enregistrement…";
+      let nouv = [];
+      try {
+        let photo = F.photo || "", og = F.og || "", anciennes = [];
+        if (neuve) {
+          const i1 = rid(), i2 = rid(); nouv = [i1, i2];
+          await Promise.all([db.doc("settings/mimg-" + i1).set({ data: neuve.webp, page: P.slug, maj: NOW() }), db.doc("settings/mimg-" + i2).set({ data: neuve.og, page: P.slug, maj: NOW() })]);
+          IMG[i1] = neuve.webp; anciennes = [photo, og]; photo = i1; og = i2;
+        } else if (retirer) { anciennes = [photo, og]; photo = ""; og = ""; }
+        let id = e ? e.id : "";
+        const fait = await majEquipe(j => {
+          j.employes = Array.isArray(j.employes) ? j.employes : [];
+          if (e) { const y = j.employes.find(z => z && z.id === e.id); if (!y) return false; Object.assign(y, champs, { photo, og, modifie: Date.now() }); return; }
+          const b0 = slugify(champs.prenom + " " + champs.nom) || "employe"; id = b0; for (let n = 2; j.employes.some(z => z && z.id === id); n++) id = b0 + "-" + n;
+          j.employes.push(Object.assign({ id }, champs, { photo, og, actif: true, cree: Date.now() }));
+        });
+        if (!fait) { toast("Cet employé n’existe plus (supprimé ailleurs ?).", true); nouv.forEach(i => db.doc("settings/mimg-" + i).delete().catch(() => {})); fermer(); renderEdit(); return; }
+        anciennes.filter(i => i && !nouv.includes(i)).forEach(i => db.doc("settings/mimg-" + i).delete().catch(() => {}));
+        fermer(); renderEdit();
+        toast(e ? "✅ Enregistré." : "✅ " + champs.prenom + " ajouté(e) : nfcwork.ma/p/" + P.slug + "/" + id, true);
+      } catch (er) {
+        nouv.forEach(i => db.doc("settings/mimg-" + i).delete().catch(() => {}));
+        ok.disabled = false; ok.textContent = "💾 Enregistrer"; erreur(er);
+      }
+    };
+  }
+  // les 2 premiers employés de Jeff de Bruges + le magasin de Kénitra (caché tant que son adresse est vide) :
+  // ajoutés une seule fois, à la première ouverture de l'Espace par l'admin (repère « amorce » dans la fiche)
+  const AMORCES = [{ cle: "equipe-1", page: "jeff-de-bruges", equipeNom: "Jeff de Bruges", lieux: [{ nom: "MAGASIN KÉNITRA", adresse: "", maps: "", horaires: {} }],
+    employes: [{ id: "dina-belbachir", prenom: "Dina", nom: "Belbachir", poste: "Responsable boutique", lieu: "MAGASIN KÉNITRA", ville: "Kénitra" },
+      { id: "nissrine-berhich", prenom: "Nissrine", nom: "Berhich", poste: "Responsable boutique", lieu: "MAGASIN AL MELIA JEFF CAFÉ", ville: "Al Melia, Rabat" }] }];
+  async function amorcer() {
+    for (const A of AMORCES) {
+      if (!liste.some(x => x.slug === A.page && !x.corb)) continue;
+      const ref = db.doc("settings/page-" + A.page), d = await ref.get({ source: "server" }); if (!d.exists) continue;   // jamais une copie en cache
+      const dd = d.data(), j = JSON.parse(dd.json || "{}");
+      if (j.type !== "profil" || (Array.isArray(j.amorce) && j.amorce.includes(A.cle))) continue;
+      j.employes = Array.isArray(j.employes) ? j.employes : [];
+      for (const e of A.employes) if (!j.employes.some(x => x && x.id === e.id)) j.employes.push(Object.assign({ id: e.id, prenom: e.prenom, nom: e.nom, poste: e.poste, lieu: e.lieu, ville: e.ville, tel: "", whatsapp: "", email: "", photo: "", og: "", actif: true, cree: Date.now() }));
+      if (!Array.isArray(j.lieux)) j.lieux = [];
+      if (!j.lieux.length && (j.adresse || j.maps)) j.lieux.push({ nom: "", adresse: j.adresse || "", maps: j.maps || "" });   // garder l'adresse affichée
+      for (const L of A.lieux) if (!j.lieux.some(x => x && sansAcc(x.nom) === sansAcc(L.nom))) j.lieux.push(L);
+      if (!j.equipeNom) j.equipeNom = A.equipeNom;
+      j.amorce = [...(Array.isArray(j.amorce) ? j.amorce : []), A.cle];
+      const doc = { json: JSON.stringify(j), v: String(Date.now()), maj: NOW(), par: user.email };
+      if (dd.ownerEmail) doc.ownerEmail = dd.ownerEmail;
+      await ref.set(doc);
+      console.log("👥 employés ajoutés :", A.page);
+    }
   }
 
   /* ---------- navigation ---------- */
@@ -467,6 +672,7 @@ Skill Play | billard | 0602545454`;
       <div class="acts"><button class="btn sm primary" data-act="copier">📋 Copier le lien</button><button class="btn sm" data-act="nfc" data-adm>📲 Écrire sur la puce</button><a class="btn sm" href="/p/${esc(P.slug)}" target="_blank" rel="noopener">👀 Voir</a>
         <a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(P.nom + " : " + L)}">💬 WhatsApp</a><button class="btn sm" data-act="qrpng">⬇️ QR en image</button><button class="btn sm" data-act="dupliquer" data-adm>📄 Dupliquer</button>${saved ? `<button class="btn sm" data-act="rename" data-adm>✏️ Modifier le lien</button>` : ""}</div></section>
     ${corps}
+    ${P.type === "profil" && !PROPRIO ? equipeHtml() : ""}
     <section class="sec paper stack"><h3>🎨 Style</h3><div class="themes2">${Object.entries(THEMES).map(([k, [n, bg, fg]]) => `<button data-theme="${k}" aria-pressed="${P.theme === k}" style="background:${bg};color:${fg}">${n}</button>`).join("")}</div>
       <label class="f">Couleur principale<input type="color" data-k="couleur" value="${esc(/^#[0-9a-f]{6}$/i.test(P.couleur || "") ? P.couleur : "#2F7BFF")}" style="height:46px;padding:4px"></label>
       <div class="seg" style="grid-template-columns:1fr 1fr"><button type="button" data-lang="fr" aria-pressed="${P.langue !== "ar"}"><b>🇫🇷 Français</b></button><button type="button" data-lang="ar" aria-pressed="${P.langue === "ar"}"><b>🇲🇦 العربية</b></button></div>
@@ -490,6 +696,7 @@ Skill Play | billard | 0602545454`;
     try {
       const avant = saved ? JSON.parse(saved) : {};
       nettoyer();
+      if (saved) { try { const fr = await db.doc("settings/page-" + P.slug).get({ source: "server" }); if (fr.exists) { const j = JSON.parse(fr.data().json || "{}"); for (const k of EQ) if (k in j) P[k] = j[k]; else delete P[k]; } } catch (e) {} }   // 👥 employés : toujours la version du serveur
       if (PROPRIO) { if (!saved) throw { code: "permission-denied" }; for (const k of ["slug", "type", "actif", "ownerEmail", "fidPid"]) if (k in avant) P[k] = avant[k]; else delete P[k]; }
       const json = JSON.stringify(P);
       const doc = { json, v: String(Date.now()), maj: NOW(), par: user.email };
@@ -537,7 +744,7 @@ Skill Play | billard | 0602545454`;
     try {
       let p = null; try { const d = await db.doc("settings/page-" + slug).get(); if (d.exists) p = JSON.parse(d.data().json || "{}"); } catch (e) {}
       if (p) {
-        await Promise.all([p.photo, ...(p.galerie || [])].filter(Boolean).map(id => db.doc("settings/mimg-" + id).delete().catch(() => {})));
+        await Promise.all([p.photo, ...(p.galerie || []), ...(Array.isArray(p.employes) ? p.employes : []).flatMap(x => [x && x.photo, x && x.og])].filter(Boolean).map(id => db.doc("settings/mimg-" + id).delete().catch(() => {})));
         await Promise.all([p.ribPdf, ...(p.docs || []).map(d => d && d.id)].filter(Boolean).map(id => db.doc("settings/mpdf-" + id).delete().catch(() => {})));
       }
       await db.doc("settings/page-" + slug).delete().catch(() => {});
@@ -550,6 +757,7 @@ Skill Play | billard | 0602545454`;
     const nom = prompt("Nom de la nouvelle page :", P.nom + " 2"); if (!nom || !nom.trim()) return;
     const c = JSON.parse(JSON.stringify(P)), b = base(P.type, nom);
     c.slug = b.slug; c.nom = nom.trim(); c.photo = ""; c.galerie = [];
+    for (const k of EQ) delete c[k];   // les employés restent dans la fiche d'origine
     P = c; saved = ""; history.replaceState(null, "", "#e=" + P.slug); renderEdit();
     toast("📄 Copie prête : changez ce qu’il faut, puis Enregistrer.", true);
   }
@@ -594,10 +802,10 @@ Skill Play | billard | 0602545454`;
     window.addEventListener("message", onMsg);
     d.addEventListener("click", e => { if (e.target === d || e.target.closest("[data-fermer]")) { d.remove(); window.removeEventListener("message", onMsg); } });
   }
-  function qrPng() {
-    const L = lien(P.slug), svg = window.QRGEN.svg(L, { marge: 2, couleur: "#000000" }).replace("<svg", '<svg width="1000" height="1000"' + (/xmlns=/.test(window.QRGEN.svg("a")) ? "" : ' xmlns="http://www.w3.org/2000/svg"'));
+  function qrPng(L = lien(P.slug), nom = "QR-" + P.slug, T = 1000) {
+    const svg = window.QRGEN.svg(L, { marge: 2, couleur: "#000000" }).replace("<svg", `<svg width="${T}" height="${T}"` + (/xmlns=/.test(window.QRGEN.svg("a")) ? "" : ' xmlns="http://www.w3.org/2000/svg"'));
     const im = new Image();
-    im.onload = () => { const c = document.createElement("canvas"); c.width = c.height = 1000; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 1000, 1000); g.drawImage(im, 0, 0, 1000, 1000); const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = "QR-" + P.slug + ".png"; a.click(); };
+    im.onload = () => { const c = document.createElement("canvas"); c.width = c.height = T; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, T, T); g.drawImage(im, 0, 0, T, T); const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = nom + ".png"; a.click(); };
     im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   }
 
@@ -625,6 +833,12 @@ Skill Play | billard | 0602545454`;
   });
   app.addEventListener("change", async e => {
     const t = e.target; if (!P) return;
+    if (t.dataset.eq) {
+      const k = t.dataset.eq, v = t.type === "checkbox" ? t.checked : t.value.trim();
+      try { await majEquipe(j => { if (v) j[k] = v; else delete j[k]; }); toast(k === "equipeSurProfil" ? (v ? "✅ L’équipe s’affiche sur le profil principal" : "✅ L’équipe n’est plus affichée sur le profil principal") : "✅ Enregistré"); }
+      catch (x) { erreur(x); renderEdit(); }
+      majBarre(); return;
+    }
     if (t.dataset.uppdf != null && t.files && t.files.length) {
       const key = t.dataset.uppdf, f = t.files[0]; t.value = "";
       const box = t.closest("section"); box.classList.add("busy");
@@ -663,6 +877,7 @@ Skill Play | billard | 0602545454`;
     if (a === "copier") { try { await navigator.clipboard.writeText(lien(P.slug)); toast("📋 Lien copié"); } catch (x) { prompt("Copiez :", lien(P.slug)); } }
     if (a === "nfc") { if (!saved) toast("Enregistrez d’abord la page, puis écrivez la puce.", true); window.NFCW_ECRIRE(lien(P.slug), P.nom); }
     if (a === "qrpng") qrPng();
+    if (a.startsWith("emp-")) { actionEmp(a, b.dataset.id, b); return; }
     if (a === "dupliquer" && !PROPRIO) dupliquer();
     if (a === "rename" && !PROPRIO) renommer();
     if (a === "apercu") apercu();

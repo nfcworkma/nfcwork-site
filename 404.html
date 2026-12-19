@@ -17,6 +17,9 @@
     // nfcwork.ma/p/<nom> → carte digitale, avis Google, Wi-Fi ou page liens créés dans l'Espace
     var pg = path.match(/^\/p\/([a-z0-9-]+)\/?$/i);
     if (pg) location.replace("/p/?s=" + pg[1].toLowerCase() + (location.search ? "&" + location.search.slice(1) : "") + location.hash);
+    // nfcwork.ma/p/<société>/<prénom-nom> → carte d'un employé (reprend le profil de la société)
+    var pe = path.match(/^\/p\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/i);
+    if (pe) location.replace("/p/?s=" + pe[1].toLowerCase() + "&e=" + pe[2].toLowerCase() + (location.search ? "&" + location.search.slice(1) : "") + location.hash);
     // anciennes adresses « fidélité » → la page Kiffy
     if (/^\/(fidelite|fid[eé]lit[eé]|carte-de-fidelite|carte-fidelite|kiffy-carte)\/?$/i.test(path)) location.replace("/carte-fidelite/");
     // nfcwork.ma/f/<nom> → inscription à la carte fidélité du commerce

@@ -49,6 +49,15 @@
 .gal div{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--bg)}
 .gal img{width:100%;height:100%;object-fit:cover}.gal button{position:absolute;top:4px;right:4px;border:0;border-radius:8px;background:rgb(0 0 0/.6);color:#fff;width:26px;height:26px;cursor:pointer}
 iframe.apercu{width:100%;height:72vh;border:0;border-radius:16px;background:#fff}
+/* 👥 employés d'une société */
+.elist{display:grid;gap:10px}
+.emp{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--bg);display:grid;gap:10px;min-width:0}
+.emp.off{opacity:.78}
+.emph{display:flex;gap:12px;align-items:center;min-width:0}
+.emph .ph{width:54px;height:54px;border-radius:50%;overflow:hidden;flex:none;background:#fff;display:grid;place-items:center;font-size:22px}
+.emph .ph img{width:100%;height:100%;object-fit:cover}.emph .ph.logo img{object-fit:contain;padding:5px}
+.emph .tx{flex:1;min-width:0}.emph .u{font-size:12.5px;color:var(--muted);word-break:break-all}
+.emp .acts{grid-template-columns:repeat(auto-fill,minmax(128px,1fr))}
 details.plus summary{cursor:pointer;font-weight:600;padding:4px 0}
 </style>
 </head>

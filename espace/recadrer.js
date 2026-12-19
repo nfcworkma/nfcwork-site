@@ -68,16 +68,18 @@
     const img = await charger(fichier), A = analyser(img), W = img.naturalWidth, H = img.naturalHeight;
     const S = 260, OUT = 600;
     // état : centre (cx, cy) dans l'image + taille vue dans le rond (pixels image)
-    let cx, cy, vue, fond = A.bg;
+    // opts (facultatif) : { titre, aide, bouton, photo } — photo : on part du rond rempli, sur fond blanc (photo d'une personne)
+    const o = opts || {};
+    let cx, cy, vue, fond = o.photo ? "#ffffff" : A.bg;
     const auto = () => { const [x, y, w, h] = A.box; cx = x + w / 2; cy = y + h / 2; vue = A.rond ? Math.max(w, h) : Math.hypot(w, h) / 0.9; };
     const remplir = () => { cx = W / 2; cy = H / 2; vue = Math.min(W, H); };
-    auto();
-    const d = modal(`<h2 style="margin:0">⭕ Logo</h2><p class="muted" style="margin:4px 0 0;font-size:14px">Glissez le logo avec le doigt et zoomez : ce qui est dans le rond sera affiché.</p>
+    if (o.photo) remplir(); else auto();
+    const d = modal(`<h2 style="margin:0">${o.titre || "⭕ Logo"}</h2><p class="muted" style="margin:4px 0 0;font-size:14px">${o.aide || "Glissez le logo avec le doigt et zoomez : ce qui est dans le rond sera affiché."}</p>
       <div class="rc-stage" style="width:${S}px;height:${S}px"><canvas width="${S * 2}" height="${S * 2}"></canvas><div class="rc-ring"></div></div>
       <div class="rc-row">➖<input type="range" id="rc-z" min="0" max="1000" value="500">➕</div>
       <div class="rc-row"><button class="btn sm primary" id="rc-auto">✨ Ajuster tout seul</button><button class="btn sm" id="rc-fill">⬛ Remplir le rond</button>
         <label class="btn sm">🎨 Fond <input type="color" id="rc-bg" value="${fond}" style="width:30px;height:22px;padding:0;border:0;background:none"></label><button class="btn sm ghost" id="rc-white">Fond blanc</button></div>
-      <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn ghost" id="rc-no">Annuler</button><button class="btn primary" id="rc-ok">✅ Utiliser ce logo</button></div>`);
+      <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn ghost" id="rc-no">Annuler</button><button class="btn primary" id="rc-ok">${o.bouton || "✅ Utiliser ce logo"}</button></div>`);
     const cv = d.querySelector("canvas"), g = cv.getContext("2d"), z = d.querySelector("#rc-z");
     const vmin = Math.max(W, H) * 0.08, vmax = Math.max(W, H) * 2.2;
     const zDe = v => Math.round(1000 * (1 - Math.log(v / vmin) / Math.log(vmax / vmin)));
