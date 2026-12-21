@@ -287,11 +287,16 @@ a:active,button:active{transform:scale(.98)}
     const E = (Array.isArray(S.employes) ? S.employes : []).find(x => x && x.id === emp);
     if (!E || (!apercu && E.actif === false)) { P = S; theme(); etat(E ? T("Carte momentanément indisponible", "البطاقة متوقفة مؤقتاً") : T("Page introuvable", "الصفحة ما كايناش"), E ? T("Merci de réessayer un peu plus tard.", "عاود من بعد شوية.") : T("Vérifiez le lien.", "تأكد من الرابط.")); return null; }
     EMP = E; SOC = S;
-    const lieux = Array.isArray(S.lieux) ? S.lieux.slice() : [], k = sansAcc(E.lieu), i = k ? lieux.findIndex(L => L && sansAcc(L.nom) === k) : -1;
+    // son établissement : ses infos remplacent celles du profil principal quand elles sont remplies
+    const X = (E.etablissement && S.etabInfos && S.etabInfos[E.etablissement]) || {}, x = c => String(X[c] || "").trim();
+    const choix = (Array.isArray(X.lieux) ? X.lieux : []).map(sansAcc), tous = Array.isArray(S.lieux) ? S.lieux : [];
+    const aH = h => !!h && Object.values(h).some(v => String(v || "").trim());
+    const lieux = choix.length && tous.some(L => L && choix.includes(sansAcc(L.nom))) ? tous.filter(L => L && choix.includes(sansAcc(L.nom))) : tous.slice(), k = sansAcc(E.lieu), i = k ? lieux.findIndex(L => L && sansAcc(L.nom) === k) : -1;
     if (i > 0) lieux.unshift(lieux.splice(i, 1)[0]);   // son magasin en premier
     return Object.assign({}, S, { type: "profil", nom: nomEmp(E) || "?", fonction: String(E.poste || "").trim(), entreprise: String(E.etablissement || S.equipeNom || S.entreprise || S.nom || "").trim(), bio: "",
       photo: E.photo || S.photo || "", photoContain: E.photo ? false : !!S.photoContain, lieux, equipeSurProfil: false,
-      tel: E.tel || S.tel || "", whatsapp: E.whatsapp || (E.tel ? "" : S.whatsapp || ""), email: E.email || S.email || "" });
+      instagram: x("instagram") || S.instagram || "", tiktok: x("tiktok") || S.tiktok || "", site: x("site") || S.site || "", horaires: aH(X.horaires) ? X.horaires : S.horaires,
+      tel: E.tel || x("tel") || S.tel || "", whatsapp: E.whatsapp || E.tel || x("whatsapp") || x("tel") || S.whatsapp || "", email: E.email || x("email") || S.email || "" });
   }
   // l'équipe sur le profil principal (seulement si la société l'a choisi)
   function equipe() {

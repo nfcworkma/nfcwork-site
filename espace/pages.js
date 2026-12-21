@@ -103,7 +103,11 @@
      Rangés dans la fiche de la société (settings/page-<société>, champ « employes ») : la carte d'un employé reprend en direct
      tout le profil (logo, couleurs, horaires, réseaux, magasins, galerie). Son lien (id) ne change jamais, même après un renommage.
      Ce qui se fait dans cette partie est enregistré tout de suite (sans toucher aux autres modifications pas encore enregistrées). */
-  const EQ = ["employes", "equipeNom", "equipeSurProfil", "amorce", "etablissements"];
+  const EQ = ["employes", "equipeNom", "equipeSurProfil", "amorce", "etablissements", "etabInfos"];
+  // infos propres à un établissement (etabInfos[<nom>]) : instagram, tiktok, site, tel, whatsapp, email, lieux (noms des magasins
+  // du profil), horaires — vide = celles du profil principal (la carte de l'employé : lui, puis son établissement, puis la société)
+  const ETAB_CHAMPS = [["instagram", "Instagram", 'autocapitalize="off" placeholder'], ["tiktok", "TikTok", 'autocapitalize="off" placeholder'], ["site", "Site web", 'inputmode="url" autocapitalize="off" placeholder'],
+    ["tel", "Téléphone", 'type="tel" inputmode="tel" placeholder'], ["whatsapp", "WhatsApp", 'type="tel" inputmode="tel" placeholder'], ["email", "E-mail", 'type="email" inputmode="email" autocapitalize="off" placeholder']];
   // 🏢 établissements de la société (ex. « Jeff de Bruges Rabat », « Jeff de Bruges Kénitra ») : chaque employé en choisit un,
   // affiché sous son nom (« Poste · Établissement »), dans sa vCard et dans l'aperçu WhatsApp ; sinon le nom de la société
   const etabs = () => (Array.isArray(P.etablissements) ? P.etablissements : []).map(x => String(x || "").trim()).filter(Boolean);
@@ -167,10 +171,54 @@
       ${L.length ? `<div class="elist">${L.map(empLigne).join("")}</div>` : ""}
       <div class="eyebrow" style="margin-top:6px">🏢 Établissements</div>
       <p class="muted" style="margin:0;font-size:13px">Chaque employé choisit le sien : il s’affiche sous son nom (« Poste · Établissement »), dans « Enregistrer le contact » et dans l’aperçu WhatsApp. Renommer ici met à jour ses employés.</p>
-      <div class="stack" style="gap:8px">${etabs().map((n, i) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><input data-etab="${i}" value="${esc(n)}" maxlength="60" style="padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px;flex:1;min-width:0" aria-label="Établissement ${i + 1}"><button class="btn icon sm danger" data-act="etab-del" data-i="${i}" aria-label="Supprimer">✕</button></div>`).join("")}
-        <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><input id="etabNeuf" maxlength="60" placeholder="Nouvel établissement (ex. ${esc(socDefaut() || "Société")} Kénitra)" style="padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px;flex:1;min-width:0"><button class="btn sm" data-act="etab-add">＋ Ajouter</button></div></div>
+      <div class="stack" style="gap:8px">${etabs().map((n, i) => `<div class="emp" style="gap:8px"><input data-etab="${i}" value="${esc(n)}" maxlength="60" style="padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px;width:100%;min-width:0" aria-label="Établissement ${i + 1}">${etabResume(n)}<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-act="etab-mod" data-i="${i}" style="flex:1">✏️ Modifier ses infos</button><button class="btn sm danger" data-act="etab-del" data-i="${i}" aria-label="Supprimer" style="flex:none">✕</button></div></div>`).join("")}
+        <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><input id="etabNeuf" maxlength="60" placeholder="Nouvel établissement" style="padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px;flex:1;min-width:0"><button class="btn sm" data-act="etab-add">＋ Ajouter</button></div></div>
       <label class="f">Nom de la société (employés sans établissement)<input data-eq="equipeNom" value="${esc(P.equipeNom || "")}" placeholder="${esc(P.entreprise || P.nom || "")}" maxlength="60"></label>
       <label class="check"><input type="checkbox" data-eq="equipeSurProfil" ${P.equipeSurProfil ? "checked" : ""}> Afficher l’équipe sur le profil principal</label></section>`;
+  }
+  function etabResume(n) {
+    const X = (P.etabInfos || {})[n] || {}, l = [];
+    for (const [k, t] of ETAB_CHAMPS) if (String(X[k] || "").trim()) l.push(t);
+    if ((X.lieux || []).length) l.push(X.lieux.length + " magasin(s)");
+    if (Object.values(X.horaires || {}).some(v => String(v || "").trim())) l.push("horaires");
+    return `<div class="muted" style="font-size:12.5px">${l.length ? "Ses infos : " + esc(l.join(", ")) : "Pas d’infos à lui : celles du profil principal"}</div>`;
+  }
+  function formEtab(i) {
+    const n = etabs()[i]; if (!n) return;
+    const X = (P.etabInfos || {})[n] || {}, h = X.horaires || {}, pris = new Set(Array.isArray(X.lieux) ? X.lieux : []);
+    const mags = (P.lieux || []).map(x => String((x && x.nom) || "").trim()).filter(Boolean);
+    const vide = k => esc("Vide = " + (String(P[k] || "").trim() ? String(P[k]).replace(/^https?:\/\/(www\.)?/, "").slice(0, 38) : "rien"));
+    const d = document.createElement("div"); d.className = "modal";
+    d.innerHTML = `<div class="box"><div class="row between" style="margin-bottom:6px;flex-wrap:nowrap;gap:10px"><h2 style="margin:0;font-size:20px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🏢 ${esc(n)}</h2><button type="button" class="btn sm ghost" data-fermer style="flex:none">Fermer</button></div>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">Pour les employés de cet établissement. Un champ vide = on garde celui du profil principal.</p>
+      <form class="stack" id="xf" novalidate>
+        ${ETAB_CHAMPS.map(([k, t, at]) => `<label class="f">${t}<input name="${k}" value="${esc(X[k] || "")}" maxlength="${k === "site" ? 300 : 120}" ${at}="${vide(k)}"></label>`).join("")}
+        <div class="eyebrow" style="margin-top:4px">📍 Magasins de cet établissement</div>
+        <p class="muted" style="margin:0;font-size:12.5px">Aucun coché = tous les magasins du profil principal.</p>
+        ${mags.length ? mags.map(m => `<label class="check"><input type="checkbox" name="lieu" value="${esc(m)}" ${pris.has(m) ? "checked" : ""}> ${esc(m)}</label>`).join("") : `<p class="muted" style="margin:0;font-size:12.5px">Ajoutez d’abord les magasins dans « Lieux » du profil.</p>`}
+        <div class="row between" style="margin-top:4px"><div class="eyebrow">🕒 Horaires de cet établissement</div><button type="button" class="btn sm ghost" id="xcopie">Copier lundi partout</button></div>
+        <p class="muted" style="margin:0;font-size:12.5px">Tout vide = les horaires du profil principal.</p>
+        <div class="hgrid">${JOURS.map(([j, t]) => `<span>${t}</span><input name="h${j}" value="${esc(h[j] || "")}" placeholder="${esc((P.horaires || {})[j] || "09:00-19:00")}" style="font-size:16px">`).join("")}</div>
+        <div class="row" style="justify-content:flex-end;gap:8px;margin-top:6px"><button type="button" class="btn ghost" data-fermer>Annuler</button><button class="btn primary" id="xok">💾 Enregistrer</button></div>
+      </form></div>`;
+    document.body.appendChild(d);
+    const f = $("#xf", d);
+    d.addEventListener("click", x => { if (x.target === d || x.target.closest("[data-fermer]")) d.remove(); });
+    $("#xcopie", d).onclick = () => { const v = f.elements.h1.value.trim(); if (!v) { toast("Remplissez d’abord lundi."); return; } [2, 3, 4, 5, 6].forEach(j => (f.elements["h" + j].value = v)); toast("Copié du mardi au samedi."); };
+    f.onsubmit = async x => {
+      x.preventDefault();
+      const info = {};
+      for (const [k] of ETAB_CHAMPS) { const v = String(f.elements[k].value || "").trim(); if (v) info[k] = v; }
+      if (info.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(info.email)) { toast("E-mail invalide."); f.elements.email.focus(); return; }
+      const l = [...f.querySelectorAll('input[name="lieu"]:checked')].map(c => c.value); if (l.length) info.lieux = l;
+      const hh = {}; JOURS.forEach(([j]) => { const v = String(f.elements["h" + j].value || "").trim(); if (v) hh[j] = v; }); if (Object.keys(hh).length) info.horaires = hh;
+      const ok = $("#xok", d); ok.disabled = true; ok.textContent = "Enregistrement…";
+      try {
+        const fait = await majEquipe(j => { if (!(Array.isArray(j.etablissements) ? j.etablissements : []).includes(n)) return false; const m = j.etabInfos && typeof j.etabInfos === "object" ? j.etabInfos : {}; if (Object.keys(info).length) m[n] = info; else delete m[n]; j.etabInfos = m; });
+        if (!fait) { toast("Cet établissement n’existe plus.", true); d.remove(); renderEdit(); return; }
+        d.remove(); renderEdit(); toast("✅ " + n + " : infos enregistrées (cartes de ses employés à jour)", true);
+      } catch (er) { ok.disabled = false; ok.textContent = "💾 Enregistrer"; erreur(er); }
+    };
   }
   function empLigne(e) {
     const off = e.actif === false, id = esc(e.id), ph = e.photo || P.photo;
@@ -295,7 +343,9 @@
     employes: [{ id: "dina-belbachir", prenom: "Dina", nom: "Belbachir", poste: "Responsable boutique", lieu: "MAGASIN KÉNITRA", ville: "Kénitra" },
       { id: "nissrine-berhich", prenom: "Nissrine", nom: "Berhich", poste: "Responsable boutique", lieu: "MAGASIN AL MELIA JEFF CAFÉ", ville: "Al Melia, Rabat" }] },
     // établissements : Dina à Kénitra, tous les autres employés déjà là à Rabat (seulement ceux qui n'en ont pas encore)
-    { cle: "etablissements-1", page: "jeff-de-bruges", etablissements: ["JEFF DE BRUGES RABAT", "JEFF DE BRUGES KÉNITRA"], affecter: { "dina-belbachir": "JEFF DE BRUGES KÉNITRA" }, parDefaut: "JEFF DE BRUGES RABAT" }];
+    { cle: "etablissements-1", page: "jeff-de-bruges", etablissements: ["JEFF DE BRUGES RABAT", "JEFF DE BRUGES KÉNITRA"], affecter: { "dina-belbachir": "JEFF DE BRUGES KÉNITRA" }, parDefaut: "JEFF DE BRUGES RABAT" },
+    // infos par établissement : Rabat garde l'Instagram actuel ; Kénitra vide (rempli plus tard par NFC WORK)
+    { cle: "etablissements-2", page: "jeff-de-bruges", infos: { "JEFF DE BRUGES RABAT": { instagram: "jeff_de_bruges_rabat_" } } }];
   async function amorcer() {
     for (const A of AMORCES) {
       if (!liste.some(x => x.slug === A.page && !x.corb)) continue;
@@ -313,6 +363,14 @@
         for (const n of A.etablissements) if (!l.some(x => sansAcc(x) === sansAcc(n))) l.push(n);
         j.etablissements = l;
         for (const e of j.employes) if (e && !e.etablissement) e.etablissement = (A.affecter || {})[e.id] || A.parDefaut;
+      }
+      if (A.infos) {
+        const m = j.etabInfos && typeof j.etabInfos === "object" ? j.etabInfos : {};
+        for (const [nom, inf] of Object.entries(A.infos)) {
+          const vrai = (Array.isArray(j.etablissements) ? j.etablissements : []).find(x => sansAcc(x) === sansAcc(nom)); if (!vrai) continue;
+          const cur = m[vrai] || {}; for (const [k, v] of Object.entries(inf)) if (!String(cur[k] || "").trim()) cur[k] = v; m[vrai] = cur;
+        }
+        j.etabInfos = m;
       }
       j.amorce = [...(Array.isArray(j.amorce) ? j.amorce : []), A.cle];
       const doc = { json: JSON.stringify(j), v: String(Date.now()), maj: NOW(), par: user.email };
@@ -862,6 +920,7 @@ Skill Play | billard | 0602545454`;
       if (!neuf || neuf === ancien) { t.value = ancien || ""; return; }
       if (etabs().some((x, k) => k !== i && sansAcc(x) === sansAcc(neuf))) { toast("Cet établissement existe déjà."); t.value = ancien; return; }
       try { await majEquipe(j => { const l = Array.isArray(j.etablissements) ? j.etablissements : []; const k = l.indexOf(ancien); if (k < 0) return false; l[k] = neuf; j.etablissements = l;
+          if (j.etabInfos && j.etabInfos[ancien]) { j.etabInfos[neuf] = j.etabInfos[ancien]; delete j.etabInfos[ancien]; }
           for (const x of j.employes || []) if (x && x.etablissement === ancien) x.etablissement = neuf; });
         renderEdit(); toast("✅ Renommé : les cartes de ses employés sont à jour"); }
       catch (x) { erreur(x); renderEdit(); }
@@ -914,12 +973,13 @@ Skill Play | billard | 0602545454`;
       catch (x) { b.disabled = false; erreur(x); }
       return;
     }
+    if (a === "etab-mod") { formEtab(i); return; }
     if (a === "etab-del") {
       const n = etabs()[i]; if (!n) return;
       const nb = (P.employes || []).filter(x => x && x.etablissement === n).length;
       if (!confirm(`Supprimer l’établissement « ${n} » ?` + (nb ? `\n${nb} employé(s) afficheront « ${socDefaut()} » à la place.` : ""))) return;
       b.disabled = true;
-      try { await majEquipe(j => { j.etablissements = (Array.isArray(j.etablissements) ? j.etablissements : []).filter(x => x !== n); for (const x of j.employes || []) if (x && x.etablissement === n) x.etablissement = ""; }); renderEdit(); toast("🗑 Établissement supprimé"); }
+      try { await majEquipe(j => { j.etablissements = (Array.isArray(j.etablissements) ? j.etablissements : []).filter(x => x !== n); if (j.etabInfos) delete j.etabInfos[n]; for (const x of j.employes || []) if (x && x.etablissement === n) x.etablissement = ""; }); renderEdit(); toast("🗑 Établissement supprimé"); }
       catch (x) { b.disabled = false; erreur(x); }
       return;
     }
