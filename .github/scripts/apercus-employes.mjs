@@ -20,7 +20,7 @@ const empreinte = t => { let h = 5381; for (let i = 0; i < t.length; i += 3) h =
 const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 
 export function page(slug, S, e, image) {
-  const societe = String(S.equipeNom || S.entreprise || S.nom || "").trim(), nom = nomEmp(e) || "Carte";
+  const societe = String(e.etablissement || S.equipeNom || S.entreprise || S.nom || "").trim(), nom = nomEmp(e) || "Carte";
   const titre = societe ? `${nom} · ${societe}` : nom, desc = [String(e.poste || "").trim(), String(e.ville || "").trim() || court(e.lieu)].filter(Boolean).join(" · ") || "Carte de visite NFC WORK";
   const cible = `/p/?s=${slug}&e=${e.id}`, url = `${SITE}/p/${slug}/${e.id}`;
   const img = image ? `${SITE}/p/${slug}/${e.id}/${image.fichier}` : "";

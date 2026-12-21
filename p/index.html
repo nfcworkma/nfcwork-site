@@ -289,7 +289,7 @@ a:active,button:active{transform:scale(.98)}
     EMP = E; SOC = S;
     const lieux = Array.isArray(S.lieux) ? S.lieux.slice() : [], k = sansAcc(E.lieu), i = k ? lieux.findIndex(L => L && sansAcc(L.nom) === k) : -1;
     if (i > 0) lieux.unshift(lieux.splice(i, 1)[0]);   // son magasin en premier
-    return Object.assign({}, S, { type: "profil", nom: nomEmp(E) || "?", fonction: String(E.poste || "").trim(), entreprise: String(S.equipeNom || S.entreprise || S.nom || "").trim(), bio: "",
+    return Object.assign({}, S, { type: "profil", nom: nomEmp(E) || "?", fonction: String(E.poste || "").trim(), entreprise: String(E.etablissement || S.equipeNom || S.entreprise || S.nom || "").trim(), bio: "",
       photo: E.photo || S.photo || "", photoContain: E.photo ? false : !!S.photoContain, lieux, equipeSurProfil: false,
       tel: E.tel || S.tel || "", whatsapp: E.whatsapp || (E.tel ? "" : S.whatsapp || ""), email: E.email || S.email || "" });
   }

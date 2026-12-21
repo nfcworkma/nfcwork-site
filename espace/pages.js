@@ -103,7 +103,11 @@
      Rangés dans la fiche de la société (settings/page-<société>, champ « employes ») : la carte d'un employé reprend en direct
      tout le profil (logo, couleurs, horaires, réseaux, magasins, galerie). Son lien (id) ne change jamais, même après un renommage.
      Ce qui se fait dans cette partie est enregistré tout de suite (sans toucher aux autres modifications pas encore enregistrées). */
-  const EQ = ["employes", "equipeNom", "equipeSurProfil", "amorce"];
+  const EQ = ["employes", "equipeNom", "equipeSurProfil", "amorce", "etablissements"];
+  // 🏢 établissements de la société (ex. « Jeff de Bruges Rabat », « Jeff de Bruges Kénitra ») : chaque employé en choisit un,
+  // affiché sous son nom (« Poste · Établissement »), dans sa vCard et dans l'aperçu WhatsApp ; sinon le nom de la société
+  const etabs = () => (Array.isArray(P.etablissements) ? P.etablissements : []).map(x => String(x || "").trim()).filter(Boolean);
+  const socDefaut = () => String(P.equipeNom || P.entreprise || P.nom || "").trim();
   const lienEmp = (s, id) => SITE + "/p/" + s + "/" + id;
   const nomEmp = e => [e.prenom, e.nom].map(x => String(x || "").trim()).filter(Boolean).join(" ");
   const sansAcc = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -161,13 +165,17 @@
       <p class="muted" style="margin:0;font-size:13px">Chaque employé a sa carte : <b>nfcwork.ma/p/${esc(P.slug)}/prénom-nom</b>. Elle reprend tout ce profil (logo, couleurs, horaires, réseaux, magasins, galerie). Ici, tout est enregistré tout de suite.</p>
       <button class="btn primary" data-act="emp-ajouter">＋ Ajouter un employé</button>
       ${L.length ? `<div class="elist">${L.map(empLigne).join("")}</div>` : ""}
-      <label class="f">Nom de la société sur les cartes employés<input data-eq="equipeNom" value="${esc(P.equipeNom || "")}" placeholder="${esc(P.entreprise || P.nom || "")}" maxlength="60"></label>
+      <div class="eyebrow" style="margin-top:6px">🏢 Établissements</div>
+      <p class="muted" style="margin:0;font-size:13px">Chaque employé choisit le sien : il s’affiche sous son nom (« Poste · Établissement »), dans « Enregistrer le contact » et dans l’aperçu WhatsApp. Renommer ici met à jour ses employés.</p>
+      <div class="stack" style="gap:8px">${etabs().map((n, i) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><input data-etab="${i}" value="${esc(n)}" maxlength="60" style="padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px;flex:1;min-width:0" aria-label="Établissement ${i + 1}"><button class="btn icon sm danger" data-act="etab-del" data-i="${i}" aria-label="Supprimer">✕</button></div>`).join("")}
+        <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><input id="etabNeuf" maxlength="60" placeholder="Nouvel établissement (ex. ${esc(socDefaut() || "Société")} Kénitra)" style="padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px;flex:1;min-width:0"><button class="btn sm" data-act="etab-add">＋ Ajouter</button></div></div>
+      <label class="f">Nom de la société (employés sans établissement)<input data-eq="equipeNom" value="${esc(P.equipeNom || "")}" placeholder="${esc(P.entreprise || P.nom || "")}" maxlength="60"></label>
       <label class="check"><input type="checkbox" data-eq="equipeSurProfil" ${P.equipeSurProfil ? "checked" : ""}> Afficher l’équipe sur le profil principal</label></section>`;
   }
   function empLigne(e) {
     const off = e.actif === false, id = esc(e.id), ph = e.photo || P.photo;
     return `<div class="emp${off ? " off" : ""}"><div class="emph"><span class="ph${e.photo ? "" : " logo"}">${ph ? imgTag(ph) : "👤"}</span><span class="tx"><b>${esc(nomEmp(e))}</b>${off ? ` <span class="pill" style="color:var(--warn)">⏸ En pause</span>` : ""}
-        <div class="muted" style="font-size:13px">${esc([e.poste, e.ville || court(e.lieu)].filter(Boolean).join(" · "))}</div><div class="u">${esc(lienEmp(P.slug, e.id).replace(/^https?:\/\//, ""))}</div></span></div>
+        <div class="muted" style="font-size:13px">${esc([e.poste, e.etablissement || socDefaut()].filter(Boolean).join(" · "))}</div><div class="muted" style="font-size:13px">📍 ${esc(e.ville || court(e.lieu) || "—")}</div><div class="u">${esc(lienEmp(P.slug, e.id).replace(/^https?:\/\//, ""))}</div></span></div>
       <div class="acts"><button class="btn sm primary" data-act="emp-copier" data-id="${id}">📋 Copier le lien</button><button class="btn sm" data-act="emp-apercu" data-id="${id}">👀 Aperçu</button>
         <button class="btn sm" data-act="emp-qr" data-id="${id}">⬇️ QR (PNG)</button><button class="btn sm" data-act="emp-modifier" data-id="${id}">✏️ Modifier</button>
         <button class="btn sm" data-act="emp-pause" data-id="${id}">${off ? "▶️ Réactiver" : "⏸ Mettre en pause"}</button><button class="btn sm danger" data-act="emp-suppr" data-id="${id}">🗑 Supprimer</button></div></div>`;
@@ -202,7 +210,8 @@
     d.addEventListener("click", x => { if (x.target === d || x.target.closest("[data-fermer]")) d.remove(); });
   }
   function formEmp(e) {
-    const F = Object.assign({ prenom: "", nom: "", poste: "", lieu: "", ville: "", tel: "", whatsapp: "", email: "", photo: "", og: "" }, e || {});
+    const F = Object.assign({ prenom: "", nom: "", poste: "", etablissement: "", lieu: "", ville: "", tel: "", whatsapp: "", email: "", photo: "", og: "" }, e || {});
+    const ets = etabs(); if (F.etablissement && !ets.includes(F.etablissement)) ets.push(F.etablissement);
     let neuve = null, retirer = false;
     const lieux = (P.lieux || []).map(x => String((x && x.nom) || "").trim()).filter(Boolean);
     if (F.lieu && !lieux.some(n => sansAcc(n) === sansAcc(F.lieu))) lieux.push(F.lieu);
@@ -217,6 +226,7 @@
         <p class="muted" style="margin:0;font-size:12.5px">Sans photo, sa carte montre le logo de la société.</p>
         <div class="grid2"><label class="f">Prénom<input name="prenom" value="${v("prenom")}" maxlength="40" autocomplete="off" autocapitalize="words"></label><label class="f">Nom<input name="nom" value="${v("nom")}" maxlength="40" autocomplete="off" autocapitalize="words"></label></div>
         <label class="f">Poste<input name="poste" value="${v("poste")}" maxlength="60" placeholder="Responsable boutique" autocapitalize="sentences"></label>
+        <label class="f">Établissement (écrit sous son nom)<select name="etablissement"><option value="">— Aucun (${esc(socDefaut() || "nom de la société")})</option>${ets.map(n => `<option value="${esc(n)}" ${n === F.etablissement ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
         <label class="f">Magasin (mis en premier sur sa carte)<select name="lieu"><option value="">— Aucun en particulier</option>${lieux.map(n => `<option value="${esc(n)}" ${sansAcc(n) === sansAcc(F.lieu) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
         <label class="f">Magasin / ville écrit sous son nom<input name="ville" value="${v("ville")}" maxlength="60" placeholder="Kénitra"></label>
         <div class="eyebrow" style="margin-top:4px">Contact de l’employé (facultatif : sinon ceux de la société)</div>
@@ -250,7 +260,7 @@
     });
     f.onsubmit = async x => {
       x.preventDefault();
-      const champs = { prenom: val("prenom"), nom: val("nom"), poste: val("poste"), lieu: val("lieu"), ville: val("ville"), tel: val("tel"), whatsapp: val("whatsapp"), email: val("email") };
+      const champs = { prenom: val("prenom"), nom: val("nom"), poste: val("poste"), etablissement: val("etablissement"), lieu: val("lieu"), ville: val("ville"), tel: val("tel"), whatsapp: val("whatsapp"), email: val("email") };
       if (!champs.prenom || !champs.nom) { toast("Écrivez le prénom et le nom."); (champs.prenom ? f.elements.nom : f.elements.prenom).focus(); return; }
       if (champs.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(champs.email)) { toast("E-mail invalide."); f.elements.email.focus(); return; }
       const ok = $("#eok", d); ok.disabled = true; ok.textContent = "Enregistrement…";
@@ -283,7 +293,9 @@
   // ajoutés une seule fois, à la première ouverture de l'Espace par l'admin (repère « amorce » dans la fiche)
   const AMORCES = [{ cle: "equipe-1", page: "jeff-de-bruges", equipeNom: "Jeff de Bruges", lieux: [{ nom: "MAGASIN KÉNITRA", adresse: "", maps: "", horaires: {} }],
     employes: [{ id: "dina-belbachir", prenom: "Dina", nom: "Belbachir", poste: "Responsable boutique", lieu: "MAGASIN KÉNITRA", ville: "Kénitra" },
-      { id: "nissrine-berhich", prenom: "Nissrine", nom: "Berhich", poste: "Responsable boutique", lieu: "MAGASIN AL MELIA JEFF CAFÉ", ville: "Al Melia, Rabat" }] }];
+      { id: "nissrine-berhich", prenom: "Nissrine", nom: "Berhich", poste: "Responsable boutique", lieu: "MAGASIN AL MELIA JEFF CAFÉ", ville: "Al Melia, Rabat" }] },
+    // établissements : Dina à Kénitra, tous les autres employés déjà là à Rabat (seulement ceux qui n'en ont pas encore)
+    { cle: "etablissements-1", page: "jeff-de-bruges", etablissements: ["JEFF DE BRUGES RABAT", "JEFF DE BRUGES KÉNITRA"], affecter: { "dina-belbachir": "JEFF DE BRUGES KÉNITRA" }, parDefaut: "JEFF DE BRUGES RABAT" }];
   async function amorcer() {
     for (const A of AMORCES) {
       if (!liste.some(x => x.slug === A.page && !x.corb)) continue;
@@ -291,16 +303,22 @@
       const dd = d.data(), j = JSON.parse(dd.json || "{}");
       if (j.type !== "profil" || (Array.isArray(j.amorce) && j.amorce.includes(A.cle))) continue;
       j.employes = Array.isArray(j.employes) ? j.employes : [];
-      for (const e of A.employes) if (!j.employes.some(x => x && x.id === e.id)) j.employes.push(Object.assign({ id: e.id, prenom: e.prenom, nom: e.nom, poste: e.poste, lieu: e.lieu, ville: e.ville, tel: "", whatsapp: "", email: "", photo: "", og: "", actif: true, cree: Date.now() }));
+      for (const e of A.employes || []) if (!j.employes.some(x => x && x.id === e.id)) j.employes.push(Object.assign({ id: e.id, prenom: e.prenom, nom: e.nom, poste: e.poste, lieu: e.lieu, ville: e.ville, tel: "", whatsapp: "", email: "", photo: "", og: "", actif: true, cree: Date.now() }));
       if (!Array.isArray(j.lieux)) j.lieux = [];
       if (!j.lieux.length && (j.adresse || j.maps)) j.lieux.push({ nom: "", adresse: j.adresse || "", maps: j.maps || "" });   // garder l'adresse affichée
-      for (const L of A.lieux) if (!j.lieux.some(x => x && sansAcc(x.nom) === sansAcc(L.nom))) j.lieux.push(L);
-      if (!j.equipeNom) j.equipeNom = A.equipeNom;
+      for (const L of A.lieux || []) if (!j.lieux.some(x => x && sansAcc(x.nom) === sansAcc(L.nom))) j.lieux.push(L);
+      if (A.equipeNom && !j.equipeNom) j.equipeNom = A.equipeNom;
+      if (A.etablissements) {
+        const l = Array.isArray(j.etablissements) ? j.etablissements : [];
+        for (const n of A.etablissements) if (!l.some(x => sansAcc(x) === sansAcc(n))) l.push(n);
+        j.etablissements = l;
+        for (const e of j.employes) if (e && !e.etablissement) e.etablissement = (A.affecter || {})[e.id] || A.parDefaut;
+      }
       j.amorce = [...(Array.isArray(j.amorce) ? j.amorce : []), A.cle];
       const doc = { json: JSON.stringify(j), v: String(Date.now()), maj: NOW(), par: user.email };
       if (dd.ownerEmail) doc.ownerEmail = dd.ownerEmail;
       await ref.set(doc);
-      console.log("👥 employés ajoutés :", A.page);
+      console.log("👥 amorce", A.cle, ":", A.page);
     }
   }
 
@@ -839,6 +857,16 @@ Skill Play | billard | 0602545454`;
       catch (x) { erreur(x); renderEdit(); }
       majBarre(); return;
     }
+    if (t.dataset.etab != null) {
+      const i = +t.dataset.etab, ancien = etabs()[i], neuf = t.value.trim();
+      if (!neuf || neuf === ancien) { t.value = ancien || ""; return; }
+      if (etabs().some((x, k) => k !== i && sansAcc(x) === sansAcc(neuf))) { toast("Cet établissement existe déjà."); t.value = ancien; return; }
+      try { await majEquipe(j => { const l = Array.isArray(j.etablissements) ? j.etablissements : []; const k = l.indexOf(ancien); if (k < 0) return false; l[k] = neuf; j.etablissements = l;
+          for (const x of j.employes || []) if (x && x.etablissement === ancien) x.etablissement = neuf; });
+        renderEdit(); toast("✅ Renommé : les cartes de ses employés sont à jour"); }
+      catch (x) { erreur(x); renderEdit(); }
+      return;
+    }
     if (t.dataset.uppdf != null && t.files && t.files.length) {
       const key = t.dataset.uppdf, f = t.files[0]; t.value = "";
       const box = t.closest("section"); box.classList.add("busy");
@@ -878,6 +906,23 @@ Skill Play | billard | 0602545454`;
     if (a === "nfc") { if (!saved) toast("Enregistrez d’abord la page, puis écrivez la puce.", true); window.NFCW_ECRIRE(lien(P.slug), P.nom); }
     if (a === "qrpng") qrPng();
     if (a.startsWith("emp-")) { actionEmp(a, b.dataset.id, b); return; }
+    if (a === "etab-add") {
+      const f = $("#etabNeuf"), n = f ? f.value.trim() : ""; if (!n) { toast("Écrivez le nom de l’établissement."); if (f) f.focus(); return; }
+      if (etabs().some(x => sansAcc(x) === sansAcc(n))) { toast("Cet établissement existe déjà."); return; }
+      b.disabled = true;
+      try { await majEquipe(j => { j.etablissements = [...(Array.isArray(j.etablissements) ? j.etablissements : []), n]; }); renderEdit(); toast("✅ Établissement ajouté : choisissez-le dans la fiche de chaque employé"); }
+      catch (x) { b.disabled = false; erreur(x); }
+      return;
+    }
+    if (a === "etab-del") {
+      const n = etabs()[i]; if (!n) return;
+      const nb = (P.employes || []).filter(x => x && x.etablissement === n).length;
+      if (!confirm(`Supprimer l’établissement « ${n} » ?` + (nb ? `\n${nb} employé(s) afficheront « ${socDefaut()} » à la place.` : ""))) return;
+      b.disabled = true;
+      try { await majEquipe(j => { j.etablissements = (Array.isArray(j.etablissements) ? j.etablissements : []).filter(x => x !== n); for (const x of j.employes || []) if (x && x.etablissement === n) x.etablissement = ""; }); renderEdit(); toast("🗑 Établissement supprimé"); }
+      catch (x) { b.disabled = false; erreur(x); }
+      return;
+    }
     if (a === "dupliquer" && !PROPRIO) dupliquer();
     if (a === "rename" && !PROPRIO) renommer();
     if (a === "apercu") apercu();

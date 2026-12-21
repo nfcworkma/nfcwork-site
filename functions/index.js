@@ -718,7 +718,7 @@ const cleEquipe = d => {
   try {
     const j = JSON.parse((d && d.json) || "{}"), l = (Array.isArray(j.employes) ? j.employes : []).filter(e => e && e.id && e.actif !== false);
     if (!l.length || j.actif === false) return "sans";
-    return JSON.stringify([j.equipeNom || j.entreprise || j.nom || "", l.some(e => !e.og) ? j.photo || "" : "", l.map(e => [e.id, e.prenom, e.nom, e.poste, e.ville, e.lieu, e.og])]);
+    return JSON.stringify([j.equipeNom || j.entreprise || j.nom || "", l.some(e => !e.og) ? j.photo || "" : "", l.map(e => [e.id, e.prenom, e.nom, e.poste, e.ville, e.lieu, e.og, e.etablissement || ""])]);
   } catch (e) { return "sans"; }
 };
 exports.pagesEquipeApercus = onDocumentWritten({ document: "settings/{id}", region: REGION, secrets: [GITHUB_APERCUS], maxInstances: 2 }, async ev => {
