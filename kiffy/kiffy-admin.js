@@ -53,6 +53,7 @@ window.KiffyAdminModule = function (K) {
           ${ligneOpt("#/admin/clients", "users", "Clients de tous les commerces", String(K.cartes.length || ""))}
           ${ligneOpt("#/admin/abonnements", "cash", "Abonnements", "")}
           ${ligneOpt("#/admin/plaques", "qrcode", "Plaques", "")}
+          ${ligneOpt("#/admin/groupes", "world", "Groupes (plusieurs villes)", "")}
           ${ligneOpt("#/admin/journal", "history", "Journal d’activité", "")}
           <button class="opt" id="p-notif"><span class="ico">${ic("bell")}</span><span class="l">Notifier tous les gérants</span><span class="chev">${S.chev()}</span></button>
           <button class="opt" id="p-wallet"><span class="ico">${ic("refresh")}</span><span class="l">Mettre à jour les cartes Apple Wallet</span><span class="chev">${S.chev()}</span></button></div>

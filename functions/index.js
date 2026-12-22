@@ -124,7 +124,7 @@ exports.appleCarte = onDocumentWritten({ document: "fidCartes/{cid}", region: RE
 exports.appleProgramme = onDocumentWritten({ document: "fidProgrammes/{pid}", region: REGION, secrets: [APPLE_CERT, APPLE_KEY] }, async ev => {
   const a = ev.data.before.exists ? ev.data.before.data() : null, n = ev.data.after.exists ? ev.data.after.data() : null;
   if (!a || !n) return;
-  const cle = x => JSON.stringify([x.nom, x.couleur, x.objectif, x.unite, x.recompense, x.logoPng, x.lieux, x.lieuTexte, x.annonce, x.actif, x.fondMetier || ""]);
+  const cle = x => JSON.stringify([x.nom, x.couleur, x.objectif, x.unite, x.recompense, x.logoPng, x.lieux, x.lieuTexte, x.annonce, x.actif, x.fondMetier || "", x.fondV || 0]);   // fondV : photo changée (kiffyDesign)
   if (cle(a) === cle(n)) return;
   const cartes = await db.collection("fidCartes").where("pid", "==", ev.params.pid).select().get();
   const ids = cartes.docs.map(d => d.id), regs = [];
@@ -248,11 +248,12 @@ const kiffyMois = () => { const d = new Date(); return String(d.getUTCFullYear()
 // +1 visite (ou des points selon le montant) / cadeau offert / -1 point / annuler la dernière opération :
 // seul chemin d'écriture de l'app Kiffy sur une carte
 const POINTS = require("./points");
+const GR = require("./groupe");   // 👥 groupes multi-villes : magasins, statistiques, messages de l'équipe
 const jourMaroc = t => new Date(t || Date.now()).toLocaleDateString("fr-CA", { timeZone: "Africa/Casablanca" });
 const moisDe = t => { const d = new Date(t); return String(d.getUTCFullYear() * 100 + d.getUTCMonth() + 1); };
 exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => {
   if (!req.auth) throw new HttpsError("unauthenticated", "Connectez-vous d’abord.");
-  const { cid, eid, action = "visite", montant, palier, op } = req.data || {};
+  const { cid, eid, action = "visite", montant, palier, op, mag } = req.data || {};
   if (!["visite", "cadeau", "retirer", "annuler"].includes(action)) throw new HttpsError("invalid-argument", "Action inconnue.");
   const cref = db.doc("fidCartes/" + nettoyer(cid)), c0 = await cref.get();
   if (!c0.exists) throw new HttpsError("not-found", "Carte introuvable.");
@@ -262,14 +263,17 @@ exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => 
   if (eid) {
     const e = await db.doc("fidEmployes/" + nettoyer(eid)).get();
     if (!e.exists || e.data().pid !== pref.id || e.data().actif === false) throw new HttpsError("invalid-argument", "Employé inconnu.");
-    emp = { id: e.id, nom: String(e.data().nom || "").slice(0, 40) };
+    emp = { id: e.id, nom: String(e.data().nom || "").slice(0, 40), magasin: String(e.data().magasin || "") };
   }
+  // magasin de l'opération (commerces avec magasins) : celui de l'employé, sinon celui choisi sur le téléphone du gérant
+  const magOp = !GR.magasinsDe(p).length ? "" : emp ? (GR.magasinsDe(p).some(m => m.id === emp.magasin) ? emp.magasin : "") : GR.magasinActif(p, String(mag || "")) ? String(mag) : "";
+  const statsRef = GR.avecStats(p) ? db.doc("kiffyStats/" + pref.id) : null;
   const obj = Math.max(1, parseInt(p.objectif, 10) || 10), mois = kiffyMois(), PTS = POINTS.modePoints(p), jour = jourMaroc();
   const qui = emp ? emp.nom : estAdmin ? "NFC WORK" : "Gérant";
   const r = await db.runTransaction(async t => {
     const c = (await t.get(cref)).data(), maintenant = Date.now(), pts = c.points || 0, hist = Array.isArray(c.hist) ? c.hist : [];
     const derniere = c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0;
-    let n, maj, extra = {}, empMaj = null;
+    let n, maj, extra = {}, empMaj = null, stats = null;
     if (action === "annuler") {   // seulement la dernière opération, pendant ANNULATION_MIN minutes
       const h0 = hist[0];
       if (!h0 || !op || h0.op !== op || h0.annule) throw new HttpsError("failed-precondition", "Rien à annuler : seule la dernière opération peut l’être.");
@@ -280,8 +284,10 @@ exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => 
         n = -h0.n; maj = { points: FieldValue.increment(-h0.n), total: FieldValue.increment(-h0.n), ["vm." + moisDe(h0.t)]: FieldValue.increment(-h0.n) };
         if (h0.m && c.mj && c.mj.d === jourMaroc(h0.t)) maj["mj.m"] = Math.max(0, Math.round(((c.mj.m || 0) - h0.m) * 100) / 100);
         if (h0.eid) empMaj = { id: h0.eid, maj: { ["m." + moisDe(h0.t)]: FieldValue.increment(-1) } };
+        if (statsRef) stats = GR.statsDelta(FieldValue, "visite", moisDe(h0.t), h0.mag, h0.eid, -1);
       } else if (h0.a === "cadeau") {
         n = -h0.n; maj = { points: FieldValue.increment(-h0.n), recompenses: FieldValue.increment(-1) };
+        if (statsRef) stats = GR.statsDelta(FieldValue, "cadeau", moisDe(h0.t), h0.mag, h0.eid, -1);
       } else throw new HttpsError("failed-precondition", "Cette opération ne peut pas être annulée.");
       maj.hist = [{ ...h0, annule: true, annuleLe: maintenant, annulePar: qui }, ...hist.slice(1)].slice(0, 15);
     } else if (action === "visite") {
@@ -304,6 +310,7 @@ exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => 
       }
       Object.assign(maj, { points: FieldValue.increment(n), total: FieldValue.increment(n), lastAt: Timestamp.now(), ["vm." + mois]: FieldValue.increment(n) });
       if (emp) empMaj = { id: emp.id, maj: { ["m." + mois]: FieldValue.increment(1), lastAt: Timestamp.now() } };
+      if (statsRef) stats = GR.statsDelta(FieldValue, "visite", mois, magOp, emp ? emp.id : "", 1);
     } else if (action === "cadeau") {
       if (PTS) {   // mode Points : le commerçant choisit le palier (cadeau) à offrir
         const l = POINTS.paliersDe(p), pl = l[Number.isInteger(palier) ? palier : 0];
@@ -315,14 +322,16 @@ exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => 
         n = -obj;
       }
       maj = { points: FieldValue.increment(n), recompenses: FieldValue.increment(1) };
+      if (statsRef) stats = GR.statsDelta(FieldValue, "cadeau", mois, magOp, emp ? emp.id : "", 1);
     } else {
       if (pts < 1) throw new HttpsError("failed-precondition", "La carte n’a pas de point.");
       n = -1; maj = { points: FieldValue.increment(-1), total: FieldValue.increment(-1) };
     }
     const opId = action === "annuler" ? "" : crypto.randomBytes(6).toString("hex");
-    if (action !== "annuler") maj.hist = [{ a: action, n, t: maintenant, e: emp ? emp.nom : "", eid: emp ? emp.id : "", op: opId, qui, ...extra }, ...hist].slice(0, 15);
+    if (action !== "annuler") maj.hist = [{ a: action, n, t: maintenant, e: emp ? emp.nom : "", eid: emp ? emp.id : "", op: opId, qui, ...(magOp ? { mag: magOp } : {}), ...extra }, ...hist].slice(0, 15);
     t.update(cref, maj);   // → appleCarte met à jour l'iPhone ; l'app appelle /google/sync pour Google Wallet
     if (empMaj) t.update(db.doc("fidEmployes/" + empMaj.id), empMaj.maj);
+    if (stats) t.set(statsRef, stats, { merge: true });
     const total = pts + n;
     return { ok: true, points: total, objectif: obj, nom: c.nom || "", n, op: opId, annulable: POINTS.ANNULATION_MIN, ...(extra.m ? { montant: extra.m } : {}),
       ...(PTS ? { prochain: POINTS.prochainPalier(p, total) } : {}) };
@@ -348,7 +357,7 @@ exports.kiffyAcces = onCall({ region: REGION, maxInstances: 3 }, async req => {
 
 // réglages que le gérant peut changer lui-même : récompense, objectif, anniversaire. Tout le design de la carte est réservé à NFC WORK.
 const KIFFY_GERANT = ["recompense", "objectif", "cadeauAnniv", "annivMessage", "annivAuto", "parrainActif", "parrainTampons", "parrainBonus", "parrainPlafond",
-  "type", "dhParPoint", "minMontant", "plafondCommande", "plafondJour", "paliers", "annivPoints", "confirmer"];
+  "type", "dhParPoint", "minMontant", "plafondCommande", "plafondJour", "paliers", "annivPoints", "confirmer", "magasins"];
 const PARRAIN_LIMITES = require("./parrainage").LIMITES;
 const KIFFY_METIERS = /^(unie|barber|beaute|cafe|snack|resto|pizzeria|patisserie|glacier|vetement|pressing|hammam|sport|pharmacie|epicerie|telephone|gaming|billard|terrain|location|lavage|garage|autre)?$/;
 exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req => {
@@ -392,6 +401,8 @@ exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req =>
     if (!(n >= min && n <= max)) throw new HttpsError("invalid-argument", `Parrainage : valeur entre ${min} et ${max}.`);
     maj[k] = n;
   }
+  // 🏬 magasins (groupes multi-villes) : ajouter, renommer, désactiver — jamais supprimer
+  if ("magasins" in c) { const v = GR.verifierMagasins(c.magasins, p.magasins); if (v.err) throw new HttpsError("invalid-argument", v.err); maj.magasins = v.magasins; }
   if ("lienAvis" in c) maj.lienAvis = /^https:\/\/\S{8,300}$/.test(String(c.lienAvis || "").trim()) ? String(c.lienAvis).trim() : "";
   if (!Object.keys(maj).length) throw new HttpsError("invalid-argument", "Rien à enregistrer.");
   maj.maj = FieldValue.serverTimestamp();
@@ -428,11 +439,13 @@ exports.kiffyAjuster = onCall({ region: REGION, maxInstances: 5 }, async req => 
 // un téléphone du commerce s'enregistre (jeton FCM) ; « retirer » à la déconnexion
 exports.kiffyAppareil = onCall({ region: REGION, maxInstances: 5 }, async req => {
   if (!req.auth || req.auth.token.email_verified !== true) throw new HttpsError("unauthenticated", "Connectez-vous d’abord.");
-  const { token, plateforme, retirer } = req.data || {};
+  const { token, plateforme, retirer, role } = req.data || {};
   if (typeof token !== "string" || token.length < 20 || token.length > 4096) throw new HttpsError("invalid-argument", "Jeton invalide.");
   const ref = db.doc("kiffyAppareils/" + crypto.createHash("sha256").update(token).digest("hex").slice(0, 40));
   if (retirer) { await ref.delete(); return { ok: true }; }
-  await ref.set({ token, email: String(req.auth.token.email || "").toLowerCase(), plateforme: plateforme === "ios" ? "ios" : "android", maj: Timestamp.now() });
+  // rôle de la session ouverte sur ce téléphone (gérant / employé) : les messages de l'équipe ne vont qu'aux téléphones du gérant
+  await ref.set({ token, email: String(req.auth.token.email || "").toLowerCase(), plateforme: plateforme === "ios" ? "ios" : "android", maj: Timestamp.now(),
+    ...(role === "gerant" || role === "employe" ? { role } : {}) });
   return { ok: true };
 });
 
@@ -730,4 +743,60 @@ exports.pagesEquipeApercus = onDocumentWritten({ document: "settings/{id}", regi
     headers: { Authorization: "Bearer " + GITHUB_APERCUS.value(), Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "nfcwork-functions" },
     body: JSON.stringify({ event_type: "apercus-employes", client_payload: { page, raison } }) }).catch(e => ({ status: 0, e }));
   console.log("aperçus employés", raison, "→ GitHub", r.status);   // 204 = tâche lancée (jamais le jeton dans les journaux)
+});
+
+/* ---------- 13) 👥 Kiffy : groupes multi-villes (design par la Propriétaire, messages de l'équipe) ---------- */
+// design de la carte (logo, couleur, photo) : la Propriétaire d'un groupe le règle elle-même ; les autres commerces restent « NFC WORK »
+exports.kiffyDesign = onCall({ region: REGION, maxInstances: 5, timeoutSeconds: 300 }, async req => {
+  const { pid, champs } = req.data || {};
+  const { ref, p, estAdmin } = await kiffyCommerce(req.auth, pid);
+  if (!estAdmin && !GR.enGroupe(p)) throw new HttpsError("permission-denied", "Contactez NFC WORK pour modifier le design de la carte.");
+  const v = GR.verifierDesign(champs && typeof champs === "object" ? champs : {}, KIFFY_METIERS);
+  if (v.err) throw new HttpsError("invalid-argument", v.err);
+  if (v.fond) await db.doc("fidFonds/" + ref.id).set({ png: v.fond.png, jpg: v.fond.jpg, maj: Date.now(), ownerEmail: String(p.ownerEmail || "").toLowerCase() });
+  else if (v.fond === null) await db.doc("fidFonds/" + ref.id).delete().catch(() => {});
+  await ref.update({ ...v.maj, ...(v.fond !== undefined ? { fondV: Date.now() } : {}), maj: FieldValue.serverTimestamp() });
+  await journal({ role: estAdmin ? "admin" : "gerant", qui: mailDe(req.auth), action: "design", pid: ref.id, commerce: p.nom, detail: [...Object.keys(v.maj), ...(v.fond !== undefined ? ["photo"] : [])].join(", ") });
+  // Apple suit tout seul (appleProgramme) ; Google Wallet : chaque carte du commerce est redessinée
+  const ids = (await db.collection("fidCartes").where("pid", "==", ref.id).select().get()).docs.map(d => d.id);
+  let google = 0;
+  for (let i = 0; i < ids.length; i += 8) google += (await Promise.all(ids.slice(i, i + 8).map(syncGoogle))).filter(Boolean).length;
+  return { ok: true, google };
+});
+
+// un employé écrit à la Propriétaire : enregistré + notification sur les téléphones du gérant (jamais sur ceux des employés)
+exports.kiffyEquipeMessage = onCall({ region: REGION, maxInstances: 5 }, async req => {
+  const { pid, eid, texte } = req.data || {};
+  const { ref, p } = await kiffyCommerce(req.auth, pid);
+  const t = GR.texteMessage(texte);
+  if (!t) throw new HttpsError("invalid-argument", "Écrivez le message.");
+  const e = await db.doc("fidEmployes/" + nettoyer(eid)).get();
+  if (!e.exists || e.data().pid !== ref.id || e.data().actif === false) throw new HttpsError("invalid-argument", "Employé inconnu.");
+  const d = e.data(), magasin = GR.nomMagasin(p, d.magasin), emp = String(d.nom || "Employé").slice(0, 40);
+  const ville = String(p.ville || p.nom || "").slice(0, 60), owner = String(p.ownerEmail || "").toLowerCase();
+  // pas d'index composite : les messages d'un employé, triés ici
+  const avant = (await db.collection("kiffyMessages").where("eid", "==", e.id).get().catch(() => ({ docs: [] }))).docs.map(x => x.data().t.toMillis()).sort((a, b) => b - a)[0] || 0;
+  if (Date.now() - avant < 10000) throw new HttpsError("resource-exhausted", "Message déjà envoyé, patientez quelques secondes.");
+  const m = await db.collection("kiffyMessages").add({ ownerEmail: owner, groupe: GR.enGroupe(p) ? String(p.groupe.id) : "", pid: ref.id, commerce: String(p.nom || "").slice(0, 60),
+    ville, eid: e.id, emp, mag: String(d.magasin || ""), magasin, texte: t, t: Timestamp.now(), lu: false });
+  const tel = (await db.collection("kiffyAppareils").where("email", "==", owner).get()).docs.filter(x => x.data().role === "gerant");
+  const sa = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim(), ou = [ville, sa(magasin) === sa(ville) ? "" : magasin].filter(Boolean).join(" · ");
+  const envoyes = await envoyerPush(tel, `${emp} · ${ou}`.slice(0, 60), t.slice(0, 180), lienLogo({ id: ref.id, ...p })).catch(x => { console.log("push message équipe", x.message); return 0; });
+  await journal({ role: "employe", qui: emp, action: "message", pid: ref.id, commerce: p.nom, detail: `À la Propriétaire${magasin ? " (" + magasin + ")" : ""} : ${t}` });
+  return { ok: true, id: m.id, notifies: envoyes };
+});
+
+// la Propriétaire (ou NFC WORK, « voir comme le gérant ») lit les messages de toute son équipe ; « lus » : marquer comme lus
+exports.kiffyEquipeMessages = onCall({ region: REGION, maxInstances: 5 }, async req => {
+  const { pid, lus } = req.data || {};
+  const { p } = await kiffyCommerce(req.auth, pid);
+  const owner = String(p.ownerEmail || "").toLowerCase();
+  if (!owner) return { messages: [], nonLus: 0 };
+  const s = { docs: (await db.collection("kiffyMessages").where("ownerEmail", "==", owner).get()).docs.sort((a, b) => b.data().t.toMillis() - a.data().t.toMillis()).slice(0, 100) };
+  const ids = new Set(Array.isArray(lus) ? lus.slice(0, 100).map(String) : []);
+  const b = db.batch(); let n = 0;
+  s.docs.forEach(d => { if (ids.has(d.id) && d.data().lu !== true) { b.update(d.ref, { lu: true, luLe: Timestamp.now() }); n++; } });
+  if (n) await b.commit();
+  const messages = s.docs.map(d => { const x = d.data(); return { id: d.id, pid: x.pid, commerce: x.commerce, ville: x.ville, emp: x.emp, magasin: x.magasin, texte: x.texte, t: x.t.toMillis(), lu: x.lu === true || ids.has(d.id) }; });
+  return { messages, nonLus: messages.filter(x => !x.lu).length };
 });

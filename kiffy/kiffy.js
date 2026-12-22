@@ -239,6 +239,24 @@
   const ssSet = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
   const desabonner = () => { abos.forEach(f => { try { f(); } catch (e) {} }); abos = []; };
 
+  /* ---------------- 👥 groupe multi-villes : plusieurs commerces (une carte chacun), une seule Propriétaire ----------------
+     fidProgrammes.groupe { id, nom } (NFC WORK) · magasins [{ id, nom, actif }] · fidEmployes.magasin · kiffyStats/{pid} (Functions)
+     Les commerces sans groupe ni magasins ne changent pas. */
+  let progsG = [], cartesG = [], employesG = [], statsG = {}, pinsG = {}, pinsGPret = true, msgNonLus = 0;
+  const grpId = p => { p = p || P; return p && p.groupe && typeof p.groupe === "object" && p.groupe.id ? String(p.groupe.id) : ""; };
+  const enGroupe = () => !!grpId() && progsG.length > 0;
+  const plusieurs = () => enGroupe() && progsG.length > 1;
+  const magasins = p => { p = p || P; return (p && Array.isArray(p.magasins) ? p.magasins : []).filter(m => m && m.id); };
+  const magActifs = p => magasins(p).filter(m => m.actif !== false);
+  const nomMag = (id, p) => (magasins(p).find(m => m.id === id) || {}).nom || "";
+  const avecMagasins = () => enGroupe() || magasins().length > 0;
+  // « JEFF DE BRUGES KÉNITRA » dans le groupe « Jeff de Bruges » → « KÉNITRA »
+  const nomCourt = p => { const n = String((p && p.nom) || ""), g = String((p && p.groupe && p.groupe.nom) || "").trim(); if (!g) return n;
+    const sa = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); return sa(n).startsWith(sa(g)) && n.slice(g.length).trim() ? n.slice(g.length).replace(/^[\s·\-–]+/, "").trim() : n; };
+  const sansAcc = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const cleMagTel = () => "kiffy-mag-" + (P && P.id);   // magasin où se trouve ce téléphone (opérations du gérant)
+  const magTel = () => { const m = lsGet(cleMagTel()) || ""; return magActifs().some(x => x.id === m) ? m : ""; };
+
   /* ---------------- démarrage ---------------- */
   app.innerHTML = `<div class="chargement"><span class="logo-kiffy">kiffy</span></div>`;
   // jamais d'écran figé : si l'écran vert reste plus de 12 s, ou si une erreur survient pendant le chargement → « Réessayer »
@@ -307,7 +325,7 @@
   }
 
   function ouvrirCommerce(pid, admin) {
-    desabonner(); cartes = []; employes = []; pins = {}; pinsCharges = false;
+    desabonner(); cartes = []; employes = []; pins = {}; pinsCharges = false; progsG = []; cartesG = []; employesG = []; statsG = {}; pinsG = {}; pinsGPret = true;
     vueAdmin = admin ? pid : ""; lsSet("kiffy-pid", admin ? lsGet("kiffy-pid") : pid);
     session = admin ? { mode: "gerant" } : ssGet(cleSession(pid));
     let pret = false;
@@ -316,7 +334,36 @@
     abos.push(base("fidCartes").onSnapshot(s => { cartes = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => c.pid === pid); rafraichir(); }, erreur));
     abos.push(base("fidEmployes").onSnapshot(s => { employes = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.pid === pid); rafraichir(); }, erreur));
     chargerPins(pid);
-
+    ouvrirGroupe(pid, admin);
+  }
+  // 👥 les autres commerces du groupe (même Propriétaire) : cartes, employés, statistiques, code du gérant
+  function ouvrirGroupe(pid, admin) {
+    const src = admin ? [...progsAdmin, ...mesProgs] : mesProgs, p0 = src.find(x => x.id === pid), gid = grpId(p0);
+    const statsDe = id => abos.push(db.doc("kiffyStats/" + id).onSnapshot(d => { statsG[id] = d.exists ? d.data() : {}; rafraichir(); }, () => {}));
+    if (!gid) { if (magasins(p0).length) statsDe(pid); return; }
+    const mail = String((p0 && p0.ownerEmail) || "").toLowerCase();
+    progsG = src.filter((x, i, a) => grpId(x) === gid && String(x.ownerEmail || "").toLowerCase() === mail && !x.arch && a.findIndex(y => y.id === x.id) === i)
+      .sort((a, b) => (ms(a.createdAt) || 0) - (ms(b.createdAt) || 0) || String(a.nom).localeCompare(String(b.nom)));   // la ville d'origine d'abord
+    const ids = progsG.map(x => x.id);
+    ids.forEach(statsDe);
+    pinsGPret = false;
+    Promise.all(ids.filter(id => id !== pid).map(id => db.doc("fidSecrets/" + id).get().then(s => { const h = s.exists && s.data().pins && s.data().pins.gerant; if (h) pinsG[id] = h; }).catch(() => {})))
+      .then(() => { pinsGPret = true; rafraichir(); });
+    if (admin) {   // NFC WORK « voir comme le gérant » : cartes et employés du groupe par commerce
+      abos.push(db.collection("fidCartes").where("pid", "in", ids.slice(0, 10)).onSnapshot(s => { cartesG = s.docs.map(d => ({ id: d.id, ...d.data() })); rafraichir(); }, erreur));
+      abos.push(db.collection("fidEmployes").where("pid", "in", ids.slice(0, 10)).onSnapshot(s => { employesG = s.docs.map(d => ({ id: d.id, ...d.data() })); rafraichir(); }, erreur));
+    } else {
+      abos.push(db.collection("fidCartes").where("ownerEmail", "==", String(user.email).toLowerCase()).onSnapshot(s => { cartesG = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => ids.includes(c.pid)); rafraichir(); }, erreur));
+      abos.push(db.collection("fidEmployes").where("ownerEmail", "==", String(user.email).toLowerCase()).onSnapshot(s => { employesG = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => ids.includes(e.pid)); rafraichir(); }, erreur));
+    }
+  }
+  // changer de ville sans retaper le code : la session du gérant suit (même Propriétaire)
+  function changerCommerce(pid) {
+    if (!P || pid === P.id) return aller("#/accueil");
+    if (!progsG.some(x => x.id === pid)) return;
+    if (!vueAdmin) { ssSet(cleSession(pid), { mode: "gerant" }); lsSet("kiffy-pid", pid); lsSet("kiffy-mode-" + pid, "gerant"); }
+    const dp = dernierPinGerant; ouvrirCommerce(pid, !!vueAdmin); dernierPinGerant = dp;
+    history.replaceState(null, "", "#/accueil");
   }
   let pinsCharges = false;
   const chargerPins = pid => db.doc("fidSecrets/" + pid).get().then(s => { pins = (s.exists && s.data().pins) || {}; pinsCharges = true; rafraichir(); })
@@ -344,6 +391,7 @@
     if (!user) return ecranConnexion();
     if (estAdmin && !vueAdmin) {
       if (!adminOuvert()) return rafraichissement ? null : ecranVerrouAdmin();
+      if (!amorceGroupesFaite) amorcerGroupes().catch(e => console.warn("amorce groupes", e));
       if (r === "voir" && a) { ouvrirCommerce(a, true); location.hash = "#/accueil"; return; }
       if (rafraichissement) return;
       if (r === "admin" && ADM && ADM.route(h.split("/").slice(1).map(x => decodeURIComponent(x)))) return;
@@ -352,11 +400,12 @@
       if (r === "admin" && a === "c") return adminCommerce(h.split("/")[2]);
       if (r === "admin" && a === "paiements") return adminPaiements();
       if (r === "admin" && a === "plaques") return adminPlaques();
+      if (r === "admin" && a === "groupes") return adminGroupes(decodeURIComponent(h.split("/")[2] || ""));
       return adminAccueil();
     }
     if (!P) return vueAdmin ? null : ecranAucun("Ce commerce n’existe plus.");
     if (!session) {
-      if (!pinsCharges) { app.innerHTML = `<div class="chargement"><span class="logo-kiffy">kiffy</span></div>`; return; }
+      if (!pinsCharges || !pinsGPret) { app.innerHTML = `<div class="chargement"><span class="logo-kiffy">kiffy</span></div>`; return; }
       if (rafraichissement && $(".pin")) return;   // ne pas effacer un code en cours de saisie
       return ecranPin();
     }
@@ -377,6 +426,8 @@
       case "mode": return ecranMode();
       case "reglages": return ecranReglages();
       case "equipe": return ecranEquipe();
+      case "tous": return plusieurs() ? ecranTous() : ecranAccueil();
+      case "stats": return avecMagasins() ? ecranStats() : ecranAccueil();
       default: return ecranAccueil();
     }
   }
@@ -431,6 +482,11 @@
     for (const [k, h] of Object.entries(pins)) {
       if (k !== "gerant" && !actifs().some(e => e.id === k)) continue;
       if (typeof h === "string" && h === await hachePin(P.id, k, code)) return k;
+    }
+    // 👥 groupe : le code de la Propriétaire (choisi dans une autre ville) ouvre aussi ce commerce
+    for (const [id, h] of Object.entries(pinsG)) if (h === await hachePin(id, "gerant", code)) {
+      if (!pins.gerant && !vueAdmin) { const mien = await hachePin(P.id, "gerant", code); db.doc("fidSecrets/" + P.id).set({ pins: { gerant: mien } }, { merge: true }).then(() => (pins.gerant = mien)).catch(() => {}); }
+      return "gerant";
     }
     return "";
   }
@@ -492,7 +548,7 @@
     document.body.classList.add("sombre");
     app.innerHTML = `<div class="ecran noir" id="pinz"></div>`;
     const z = $("#pinz");
-    if (!pins.gerant) {   // premier lancement (ou code effacé par NFC WORK) : le gérant choisit son code
+    if (!pins.gerant && !Object.keys(pinsG).length) {   // premier lancement (ou code effacé par NFC WORK) : le gérant choisit son code
       let premier = "";
       const fin = clavier(z, { titre: P.nom, aide: "Choisissez le code du gérant (4 chiffres)", note: "Ce code ouvre tout l’espace. Les employés auront leur propre code.",
         surCode: async c => {
@@ -520,12 +576,17 @@
     if (!vueAdmin) { ssSet(cleSession(P.id), s); lsSet("kiffy-mode-" + P.id, s.mode); }
     location.hash = s.mode === "employe" ? "#/emp" : "#/accueil"; route();
     if (s.mode === "gerant" && !vueAdmin) setTimeout(proposerFaceId, 600);
-    if (!vueAdmin) enregistrerAppareil();
+    if (!vueAdmin) enregistrerAppareil(s.mode);
+    if (s.mode === "gerant") setTimeout(majNonLus, 800);
   }
-  let jetonPush = "";
-  async function enregistrerAppareil() {
-    if (!NATIF || !window.KiffyNatif || !window.KiffyNatif.push || jetonPush) return;
-    try { const r = await window.KiffyNatif.push(); if (r && r.token) { jetonPush = r.token; await appel("kiffyAppareil", { token: r.token, plateforme: r.plateforme }); } } catch (e) { console.warn("notifications", e); }
+  let jetonPush = "", plateformePush = "";
+  // le téléphone dit aussi qui l'utilise (gérant / employé) : les messages de l'équipe ne sonnent que chez la Propriétaire
+  async function enregistrerAppareil(role) {
+    if (!NATIF || !window.KiffyNatif || !window.KiffyNatif.push) return;
+    try {
+      if (!jetonPush) { const r = await window.KiffyNatif.push(); if (!r || !r.token) return; jetonPush = r.token; plateformePush = r.plateforme; }
+      await appel("kiffyAppareil", { token: jetonPush, plateforme: plateformePush, role });
+    } catch (e) { console.warn("notifications", e); }
   }
   function verrouiller() { if (!vueAdmin) ssSet(cleSession(P.id), null); session = null; dernierResultat = null; location.hash = "#/"; route(); }
   function choisirCommerce() {
@@ -583,7 +644,7 @@
     <a href="#/accueil" class="${actif === "accueil" ? "on" : ""}">${S.maison(actif === "accueil" ? "#0A0A0A" : "#8A938E")}Accueil</a>
     <a href="#/clients" class="${actif === "clients" ? "on" : ""}">${S.gens(actif === "clients" ? "#0A0A0A" : "#8A938E")}Clients</a>
     <a href="#/scanner" class="centre" aria-label="Scanner"><span>${S.scan(28)}</span></a>
-    <a href="#/message" class="${actif === "message" ? "on" : ""}">${S.bulle(22, actif === "message" ? "#0A0A0A" : "#8A938E")}Messages</a>
+    <a href="#/message" class="${actif === "message" ? "on" : ""}">${S.bulle(22, actif === "message" ? "#0A0A0A" : "#8A938E")}Messages${msgNonLus ? `<i class="nb">${msgNonLus > 9 ? "9+" : msgNonLus}</i>` : ""}</a>
     <a href="#/reglages" class="${actif === "reglages" ? "on" : ""}">${S.reglage(actif === "reglages" ? "#0A0A0A" : "#8A938E")}Réglages</a></nav>`;
   // deux commerces au même nom (doublon) : on montre l'identifiant pour ne jamais régler le mauvais
   const memeNom = p => (progsAdmin || []).some(x => x.id !== p.id && String(x.nom || "").trim().toLowerCase() === String(p.nom || "").trim().toLowerCase());
@@ -604,7 +665,7 @@
   function ecranAccueil() {
     const an = annivJour(), recents = [...cartes].filter(c => ms(c.lastAt) > 0).sort((a, b) => ms(b.lastAt) - ms(a.lastAt)).slice(0, 5);
     const nouveaux = cartes.filter(c => Date.now() - ms(c.createdAt) < 7 * 864e5).length;
-    app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">${selecteur(P.id)}
       <header class="entete">${S.cercles(390, 190, 360)}
         <div class="r"><div style="display:flex;align-items:center;gap:12px"><div class="logo-c m">${logoHTML(P)}</div>
           <div><div style="font-size:13px;font-weight:600;color:#0A3D24">Bonjour</div><div style="font-size:19px;font-weight:800">${esc(P.nom)}</div></div></div>
@@ -615,10 +676,11 @@
         <a href="#/scanner" class="grosse-action"><span class="c">${S.scan(26)}</span><span style="flex:1"><b>Ajouter une visite</b><small>Scannez le QR de la carte du client</small></span></a>
         ${an.length ? `<a href="#/anniversaires" class="bandeau-anniv">${ic("cake", 26, "color:#16C172")}<span style="flex:1"><b>${an.length} anniversaire${an.length > 1 ? "s" : ""} aujourd’hui</b><span class="s">${esc(an.slice(0, 3).map(c => prenom(c.nom)).join(" et "))}${P.annivAuto !== false ? " · message envoyé automatiquement" : ""}</span></span>${S.chev("#0A0A0A")}</a>` : ""}
         <div class="raccourcis"><a href="#/message">${S.bulle(24, "#16C172")}Message à tous</a><button id="relance">${S.cloche.replace('stroke="#0A0A0A"', 'stroke="#16C172"').replace(/width="20" height="20"/, 'width="24" height="24"')}Relancer les absents</button><button id="mode-emp">${ic("lock", 24)}Mode employé</button></div>
+        ${avecMagasins() ? `<a href="#/stats" class="carte lien-stats">${ic("chart-bar", 22, "color:#16C172")}<span style="flex:1"><b>Statistiques</b><span class="s">Par magasin et par employé · ${esc(nomMois(moisCle()))}</span></span>${S.chev()}</a>` : ""}
         <div class="carte"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><h3>Dernières visites</h3><a href="#/clients" class="lien" style="font-weight:600">Tout voir</a></div>
           ${recents.length ? recents.map((c, i) => { const h = (c.hist || [])[0]; return `<a href="#/client/${esc(c.id)}" class="ligne" style="padding:10px 0${i === recents.length - 1 ? " 0" : ""}"><span class="av p">${esc(initiale(c.nom))}</span><span class="txt"><b style="font-size:14px">${esc(prenom(c.nom))}</b><span style="font-size:12px">${ilya(ms(c.lastAt))}${h && h.e ? " · par " + esc(h.e) : ""}</span></span>${pret(c) ? `<span class="tag vert">${S.cadeau(14, "#0A0A0A")} Cadeau</span>` : `<span style="font-size:13px;font-weight:800">${progression(c)}</span>`}</a>`; }).join("") : `<div class="vide">Pas encore de visite. Touchez « Ajouter une visite ».</div>`}
         </div></div>${nav("accueil")}</div>`;
-    brancherAdmin();
+    brancherAdmin(); brancherSelecteur();
     $("#mode-emp").onclick = () => { if (!actifs().some(e => pins[e.id])) { toast("Ajoutez d’abord un employé avec son code (Réglages → Employés).", true); return; } verrouiller(); };
     $("#relance").onclick = () => relancer();
     $("#cloche").onclick = () => {
@@ -626,6 +688,64 @@
       const f = feuille(`<h2>Nouveaux clients (7 jours)</h2><div class="carte liste">${L.length ? L.map(c => `<a class="ligne" href="#/client/${esc(c.id)}"><span class="av">${esc(initiale(c.nom))}</span><span class="txt"><b>${esc(c.nom)}</b><span>Inscrit ${ilya(ms(c.createdAt))}</span></span></a>`).join("") : `<div class="vide">Aucun nouveau client cette semaine.</div>`}</div><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
       $$("a", f).forEach(a => a.addEventListener("click", () => f.remove()));
     };
+  }
+
+  /* ================= 👥 GROUPE : sélecteur de ville, vue « Tous », statistiques ================= */
+  const selecteur = actif => plusieurs() && session && session.mode === "gerant" ? `<div class="grp-sel" role="tablist" aria-label="Commerce">${progsG.map(p => `<button role="tab" data-gp="${esc(p.id)}" aria-selected="${p.id === actif}">${esc(nomCourt(p))}</button>`).join("")}<button role="tab" data-gp="tous" aria-selected="${actif === "tous"}">Tous</button></div>` : "";
+  function brancherSelecteur() { $$("[data-gp]").forEach(b => (b.onclick = () => b.dataset.gp === "tous" ? aller("#/tous") : changerCommerce(b.dataset.gp))); }
+  const moisAvant = () => moisPlus(moisCle(), -1);
+  // compteurs kiffyStats d'un commerce pour un mois : { v: {mag: n}, c: {…}, ve: {eid: n}, ce: {…} }
+  const statsMois = (pid, k) => { const s = statsG[pid] || {}, g = x => (s[x] && s[x][k]) || {}; return { v: g("v"), c: g("c"), ve: g("ve"), ce: g("ce") }; };
+  const somme = o => Object.values(o || {}).reduce((a, n) => a + (+n || 0), 0);
+  // tableau « magasin / employé » : nom, visites, cadeaux (mois en cours et mois dernier)
+  function tableauStats(lignes, titre, vide) {
+    const L = lignes.filter(l => l.v || l.c || l.v0 || l.toujours).sort((a, b) => b.v - a.v || b.v0 - a.v0 || String(a.nom).localeCompare(String(b.nom)));
+    return `<div class="carte"><h3 style="margin-bottom:8px">${esc(titre)}</h3>${L.length ? `<div class="tab-stats"><div class="th"><span></span><span>Visites</span><span>Cadeaux</span><span>${esc(nomMois(moisAvant()).slice(0, 4))}.</span></div>
+      ${L.map(l => `<div class="tr"><span><b>${esc(l.nom)}</b>${l.sous ? `<small>${esc(l.sous)}</small>` : ""}</span><span>${l.v}</span><span>${l.c}</span><span class="muted">${l.v0}</span></div>`).join("")}</div>` : `<div class="vide" style="padding:8px 0">${esc(vide)}</div>`}</div>`;
+  }
+  function lignesMagasins(progs) {
+    const k = moisCle(), k0 = moisAvant(), out = [];
+    for (const p of progs) {
+      const a = statsMois(p.id, k), b = statsMois(p.id, k0), ville = progs.length > 1 ? nomCourt(p) : "";
+      for (const m of magasins(p)) out.push({ nom: m.nom, sous: [ville, m.actif === false ? "désactivé" : ""].filter(Boolean).join(" · "), v: a.v[m.id] || 0, c: a.c[m.id] || 0, v0: b.v[m.id] || 0, toujours: m.actif !== false });
+      if (a.v._ || a.c._ || b.v._) out.push({ nom: "Gérant (sans magasin)", sous: ville, v: a.v._ || 0, c: a.c._ || 0, v0: b.v._ || 0 });
+    }
+    return out;
+  }
+  function lignesEmployes(progs, emps) {
+    const k = moisCle(), k0 = moisAvant(), out = [];
+    for (const p of progs) {
+      const a = statsMois(p.id, k), b = statsMois(p.id, k0), ville = progs.length > 1 ? nomCourt(p) : "";
+      for (const e of emps.filter(x => x.pid === p.id)) out.push({ nom: e.nom, sous: [ville, nomMag(e.magasin, p), e.actif === false ? "désactivé" : ""].filter(Boolean).join(" · "), v: a.ve[e.id] || 0, c: a.ce[e.id] || 0, v0: b.ve[e.id] || 0, toujours: e.actif !== false });
+      if (a.ve._ || a.ce._ || b.ve._) out.push({ nom: "Gérant", sous: ville, v: a.ve._ || 0, c: a.ce._ || 0, v0: b.ve._ || 0 });
+    }
+    return out;
+  }
+  function ecranTous() {
+    const k = moisCle(), parP = progsG.map(p => { const C = cartesG.filter(c => c.pid === p.id); return { p, clients: C.length, visites: C.reduce((s, c) => s + ((c.vm && c.vm[k]) || 0), 0), cadeaux: C.reduce((s, c) => s + (c.recompenses || 0), 0), nouveaux: C.filter(c => Date.now() - ms(c.createdAt) < 7 * 864e5).length }; });
+    const T = parP.reduce((t, x) => ({ clients: t.clients + x.clients, visites: t.visites + x.visites, cadeaux: t.cadeaux + x.cadeaux, nouveaux: t.nouveaux + x.nouveaux }), { clients: 0, visites: 0, cadeaux: 0, nouveaux: 0 });
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">${selecteur("tous")}
+      <header class="entete">${S.cercles(390, 190, 360)}
+        <div class="r"><div style="display:flex;align-items:center;gap:12px"><div class="logo-c m">${logoHTML(P)}</div>
+          <div><div style="font-size:13px;font-weight:600;color:#0A3D24">Tous les commerces</div><div style="font-size:19px;font-weight:800">${esc(P.groupe.nom || P.nom)}</div></div></div></div></header>
+      <div class="stats"><div><div class="n">${T.clients}</div><div class="l">Clients</div></div><div><div class="n">${T.visites}</div><div class="l">Visites ce mois</div></div><div><div class="n">${T.cadeaux}</div><div class="l">Cadeaux</div></div></div>
+      <div class="page" style="padding-top:18px">
+        <div class="carte liste">${parP.map(x => `<button class="ligne" data-gp="${esc(x.p.id)}"><span class="tuile" style="background:${esc(x.p.couleur || "#16C172")}">${logoHTML(x.p)}</span><span class="txt"><b>${esc(nomCourt(x.p))}</b><span>${x.clients} clients · ${x.visites} visites ce mois · ${x.cadeaux} cadeaux${x.nouveaux ? ` · +${x.nouveaux} cette semaine` : ""}</span></span>${S.chev()}</button>`).join("")}</div>
+        ${tableauStats(lignesMagasins(progsG), "Par magasin · " + nomMois(k), "Pas encore de magasin.")}
+        ${tableauStats(lignesEmployes(progsG, employesG), "Par employé · " + nomMois(k), "Pas encore d’employé.")}
+        <div class="petit">Chaque commerce garde sa carte : les visites de Rabat et de Kénitra ne se mélangent pas.</div>
+      </div>${nav("accueil")}</div>`;
+    brancherAdmin(); brancherSelecteur();
+  }
+  function ecranStats() {
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
+      <div class="barre"><a class="retour" href="#/accueil" aria-label="Retour">${S.retour()}</a><span class="t">Statistiques · ${esc(nomCourt(P))}</span></div>
+      <div class="page">
+        ${tableauStats(lignesMagasins([P]), "Par magasin · " + nomMois(moisCle()), "Pas encore de magasin (Réglages → Magasins).")}
+        ${tableauStats(lignesEmployes([P], employesG.length ? employesG : employes), "Par employé · " + nomMois(moisCle()), "Pas encore d’employé.")}
+        <div class="petit">Visites et cadeaux comptés depuis l’activation des magasins. La dernière colonne : visites du mois dernier.</div>
+      </div>${nav("accueil")}</div>`;
+    brancherAdmin();
   }
 
   async function relancer() {
@@ -784,11 +904,12 @@
     const e = employes.find(x => x.id === session.eid) || { nom: "Employé" };
     const r = dernierResultat;
     app.innerHTML = `<div class="ecran noir">
-      <div class="emp-haut"><span class="qui"><span class="av">${esc(initiale(e.nom))}</span><span><b>${esc(e.nom)}</b><small>Mode employé · ${esc(P.nom)}</small></span></span><button class="pilule" id="changer">${ic("lock", 16)} Changer</button></div>
+      <div class="emp-haut"><span class="qui"><span class="av">${esc(initiale(e.nom))}</span><span><b>${esc(e.nom)}</b><small>Mode employé · ${esc(avecMagasins() ? [nomCourt(P), sansAcc(nomMag(e.magasin)) === sansAcc(nomCourt(P)) ? "" : nomMag(e.magasin)].filter(Boolean).join(" · ") : P.nom)}</small></span></span><button class="pilule" id="changer">${ic("lock", 16)} Changer</button></div>
       <div class="scan-zone"><div class="cadre" id="cadre">${S.coins}<div class="ligne-scan"></div><div class="msg-cam">Ouverture de la caméra…</div></div>
         <div class="scan-txt"><b>Scannez le QR de la carte</b><span>Le client ouvre sa carte Kiffy dans Apple Wallet ou Google Wallet</span></div>
         <div class="ou">OU</div>
         <button class="btn-ligne" id="cherche">Chercher par prénom</button>
+        ${avecMagasins() ? `<button class="btn-ligne emp-msg" id="emp-msg">${S.bulle(20, "#FFFFFF")} Envoyer un message à la Propriétaire</button>` : ""}
         ${r ? `<div class="resultat${r.ok ? "" : " ko"}">${r.ok ? ic("circle-check", 24, "color:#16C172") : ic("alert-triangle", 24, "color:#FF8A8A")}<span style="flex:1"><b>${esc(r.titre)}</b><span class="s">${esc(r.sous)}</span></span>${r.ok && r.op && Date.now() - r.t < ANNULATION_MIN * 60000 ? `<button class="pilule" id="emp-annuler" style="margin-left:8px">Annuler</button>` : ""}</div>` : ""}
       </div></div>`;
     $("#changer").onclick = verrouiller;
@@ -799,6 +920,20 @@
     const ouvrir = cid => remplacer("#/client/" + encodeURIComponent(cid));
     lancerScan($("#cadre"), ouvrir);
     $("#cherche").onclick = () => chercher(ouvrir, true);
+    if ($("#emp-msg")) $("#emp-msg").onclick = () => messageEmploye(e);
+  }
+  // 👥 un employé écrit à la Propriétaire : le message arrive dans son onglet Messages, avec une notification
+  function messageEmploye(e) {
+    const f = feuille(`<h2>Message à la Propriétaire</h2><p class="muted" style="margin:0;font-size:13.5px">De <b>${esc(e.nom)}</b> · ${esc([nomCourt(P), sansAcc(nomMag(e.magasin)) === sansAcc(nomCourt(P)) ? "" : nomMag(e.magasin)].filter(Boolean).join(" · "))}</p>
+      <label class="champ">Message<textarea id="em-x" rows="4" maxlength="500" placeholder="Ex. Il manque des coffrets 250 g au magasin."></textarea></label>
+      <p class="err" id="em-e"></p><button class="btn-noir moyen" id="em-go">${S.envoyer} Envoyer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+    setTimeout(() => $("#em-x", f).focus(), 60);
+    $("#em-go", f).onclick = async () => {
+      const t = $("#em-x", f).value.trim(), b = $("#em-go", f); if (!t) { $("#em-e", f).textContent = "Écrivez le message."; return; }
+      b.disabled = true;
+      try { await appel("kiffyEquipeMessage", { pid: P.id, eid: e.id, texte: t }); f.remove(); toast("Message envoyé à la Propriétaire", true); }
+      catch (x) { $("#em-e", f).textContent = (x && x.message) || "Envoi impossible. Réessayez."; b.disabled = false; }
+    };
   }
 
   /* ================= CARTE DU CLIENT ================= */
@@ -825,6 +960,7 @@
     const depuis = ms(c.createdAt) ? new Date(ms(c.createdAt)).toLocaleDateString("fr-FR", { month: "short" }) : "";
     let choisi = emp ? session.eid : "";
     const equipe = !emp && P.employes && actifs().length;
+    const empGroupe = emp && avecMagasins();   // 👥 employé d'un groupe : il valide aussi les cadeaux et annule sa dernière opération
     app.innerHTML = `${bandeauAdmin()}<div class="ecran" style="padding-bottom:30px">
       <div class="barre"><a class="retour" href="${retour}" data-remplacer aria-label="Retour">${S.retour()}</a><span class="t">Carte trouvée</span></div>
       <div class="page">
@@ -841,7 +977,7 @@
         ${opRecente ? `<div class="carte" style="display:flex;align-items:center;gap:10px;padding:12px 14px">${ic("circle-check", 20, "color:#16C172")}<span style="flex:1;font-size:14px"><b>${esc(opRecente.texte)}</b><br><span class="muted" style="font-size:12.5px">Erreur ? Annulable pendant ${ANNULATION_MIN} minutes.</span></span><button class="btn-clair" id="annuler" style="padding:8px 12px">Annuler</button></div>` : ""}
         ${P.type === "montant" ? `<label class="champ">Montant de la commande (DH)<input id="mt" type="number" inputmode="decimal" min="1" placeholder="Ex. 230"></label><div class="muted" style="font-size:12.5px;margin-top:-8px">1 point pour ${esc(P.dhParPoint || 10)} DH${PT && regPts(P, "minMontant", 0) ? ` · minimum ${regPts(P, "minMontant", 0)} DH` : ""}</div>` : ""}
         <button class="btn-noir gros" id="ajout" ${P.actif === false ? "disabled" : ""}>${S.plus(24, "#16C172")}${P.type === "montant" ? "Ajouter les points" : "Ajouter 1 visite"}</button>
-        ${!emp && (PT ? !!EP.pret : pts >= obj) ? `<button class="btn-vert" id="cadeau">${S.cadeau(20, "#0A0A0A")} Offrir ${PT ? "un cadeau" : "le cadeau"}</button>` : ""}
+        ${(!emp || empGroupe) && (PT ? !!EP.pret : pts >= obj) ? `<button class="btn-vert" id="cadeau">${S.cadeau(20, "#0A0A0A")} Offrir ${PT ? "un cadeau" : "le cadeau"}</button>` : ""}
         ${equipe ? `<div class="carte"><h3>Qui a servi le client ?</h3><div class="qui-servi">${actifs().map(e => `<button data-e="${esc(e.id)}">${esc(e.nom)}</button>`).join("")}</div></div>` : ""}
         ${emp ? "" : `<div class="carte"><h3>Historique</h3>${(c.hist || []).length ? c.hist.slice(0, 8).map(h => `<div class="histo"${h.annule ? ' style="text-decoration:line-through;opacity:.55"' : ""}><span>${ligneHist(h)}</span><span class="q">${esc(quand(h.t))}</span></div>`).join("") : `<div class="vide" style="padding:10px 0 4px">Les prochaines visites s’afficheront ici.</div>`}</div>
         <div class="actions-g"><button class="btn-clair" id="moins">Retirer 1 point</button><button class="btn-clair danger" id="suppr">${ic("trash", 16)} Supprimer</button></div>`}
@@ -860,11 +996,11 @@
       }
       b.disabled = true;
       try {
-        const r = await appel("kiffyVisite", { cid: c.id, eid: choisi || "", action: "visite", montant });
+        const r = await appel("kiffyVisite", { cid: c.id, eid: choisi || "", action: "visite", montant, ...(emp ? {} : { mag: magTel() }) });
         walletSync(c.id); if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
         if (PT) derniereOp = { cid: c.id, op: r.op, t: Date.now(), texte: `+${r.n} points pour ${montant.toLocaleString("fr-FR")} DH` };
         const msg = PT ? `+${r.n} points · ${r.points} points${r.prochain ? ` · encore ${r.prochain.manque} pour le cadeau` : " · cadeau disponible !"}` : `+${r.n} · ${r.points}/${r.objectif}${r.points >= r.objectif ? " · cadeau prêt !" : ""}`;
-        if (emp) { dernierResultat = { ok: true, titre: `${prenom(r.nom)} · +${r.n} ${r.n > 1 ? "points" : "visite"}`, sous: PT ? `${montant.toLocaleString("fr-FR")} DH · ${r.points} points` : `${r.points}/${r.objectif} · ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`, ...(PT ? { cid: c.id, op: r.op, t: Date.now() } : {}) }; return remplacer("#/emp"); }
+        if (emp) { dernierResultat = { ok: true, titre: `${prenom(r.nom)} · +${r.n} ${r.n > 1 ? "points" : "visite"}`, sous: PT ? `${montant.toLocaleString("fr-FR")} DH · ${r.points} points` : `${r.points}/${r.objectif} · ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`, ...(PT || empGroupe ? { cid: c.id, op: r.op, t: Date.now() } : {}) }; return remplacer("#/emp"); }
         toast(msg); route(true);
       } catch (e) {
         if (emp) { dernierResultat = { ok: false, titre: prenom(c.nom), sous: e.message || "Échec" }; return remplacer("#/emp"); }
@@ -882,12 +1018,16 @@
       $$("[data-pl]", f).forEach(b => (b.onclick = async () => {
         const x = EP.l[+b.dataset.pl]; if (x.points > pts) return;
         if (!(await confirmer(`Offrir « ${x.cadeau} » ?`, `${x.points} points seront retirés de la carte de ${prenom(c.nom)}.`, "Oui, offrir"))) return;
-        try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", palier: +b.dataset.pl }); f.remove(); derniereOp = { cid: c.id, op: r.op, t: Date.now(), texte: `Cadeau offert : ${x.cadeau}` }; walletSync(c.id); toast("Cadeau offert"); route(true); } catch (e) { erreur(e); }
+        try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", palier: +b.dataset.pl, ...(emp ? { eid: session.eid } : { mag: magTel() }) }); f.remove(); walletSync(c.id);
+          if (emp) { dernierResultat = { ok: true, titre: `${prenom(c.nom)} · cadeau offert`, sous: x.cadeau, cid: c.id, op: r.op, t: Date.now() }; return remplacer("#/emp"); }
+          derniereOp = { cid: c.id, op: r.op, t: Date.now(), texte: `Cadeau offert : ${x.cadeau}` }; toast("Cadeau offert"); route(true); } catch (e) { erreur(e); }
       }));
     };
     else if ($("#cadeau")) $("#cadeau").onclick = async () => {
       if (!(await confirmer("Offrir le cadeau ?", `${P.recompense || "La récompense"} pour ${prenom(c.nom)}. ${obj} ${u} seront retirés de sa carte.`, "Oui, offrir"))) return;
-      try { await appel("kiffyVisite", { cid: c.id, action: "cadeau" }); walletSync(c.id); toast("Cadeau offert"); } catch (e) { erreur(e); }
+      try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", ...(emp ? { eid: session.eid } : { mag: magTel() }) }); walletSync(c.id);
+        if (emp) { dernierResultat = { ok: true, titre: `${prenom(c.nom)} · cadeau offert`, sous: P.recompense || "Récompense", cid: c.id, op: r.op, t: Date.now() }; return remplacer("#/emp"); }
+        toast("Cadeau offert"); } catch (e) { if (emp) { dernierResultat = { ok: false, titre: prenom(c.nom), sous: e.message || "Échec" }; return remplacer("#/emp"); } erreur(e); }
     };
     if ($("#moins")) $("#moins").onclick = async () => {
       if (!(await pinGerant())) return;
@@ -922,12 +1062,41 @@
   }
 
   /* ================= MESSAGE À TOUS ================= */
-  async function ecranMessage() {
-    if (!(await pinGerant())) return aller("#/accueil");
+  // 👥 groupe / magasins : onglet « Équipe » (messages des employés à la Propriétaire) à côté du message Wallet aux clients
+  let ongletMsg = "equipe";
+  const segMessages = actif => avecMagasins() ? `<div class="seg-msg" role="tablist"><button role="tab" data-om="equipe" aria-selected="${actif === "equipe"}">Équipe${msgNonLus ? `<i class="nb">${msgNonLus}</i>` : ""}</button><button role="tab" data-om="clients" aria-selected="${actif === "clients"}">Clients (Wallet)</button></div>` : "";
+  const brancherSeg = () => $$("[data-om]").forEach(b => (b.onclick = () => { ongletMsg = b.dataset.om; ecranMessage(true); }));
+  let nonLusT = 0;
+  function majNonLus() {
+    clearTimeout(nonLusT);
+    if (!P || !session || session.mode !== "gerant" || !avecMagasins() || document.hidden) return;
+    appel("kiffyEquipeMessages", { pid: P.id }).then(r => { const n = r.nonLus || 0; if (n !== msgNonLus) { msgNonLus = n; if (!/^message/.test(routeActuelle)) rafraichir(); } }).catch(() => {});
+    nonLusT = setTimeout(majNonLus, 90000);
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) majNonLus(); });
+  async function ecranMessagesEquipe() {
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
+      <div class="barre"><a class="retour" href="#/accueil" aria-label="Retour">${S.retour()}</a><span class="t">Messages</span></div>
+      <div class="page">${segMessages("equipe")}<div class="carte" id="eq-l"><div class="vide" style="padding:10px 0">Chargement…</div></div>
+        <div class="petit">Les employés écrivent depuis le mode employé (bouton « Envoyer un message »). Vous recevez une notification.</div></div>${nav("message")}</div>`;
+    brancherAdmin(); brancherSeg();
+    try {
+      let r = await appel("kiffyEquipeMessages", { pid: P.id });
+      const nouveaux = r.messages.filter(m => !m.lu).map(m => m.id);
+      if (!$("#eq-l")) return;
+      $("#eq-l").innerHTML = r.messages.length ? r.messages.map(m => `<div class="msg-eq${m.lu ? "" : " nouveau"}"><div class="h"><b>${esc(m.emp)}</b><span>${esc(quand(m.t))}</span></div>
+        <div class="h"><span>${esc([m.ville, sansAcc(m.magasin) === sansAcc(m.ville) ? "" : m.magasin].filter(Boolean).join(" · "))}</span></div><div class="x">${esc(m.texte)}</div></div>`).join("")
+        : `<div class="vide" style="padding:10px 0">Aucun message de l’équipe pour l’instant.</div>`;
+      if (nouveaux.length && !vueAdmin) { r = await appel("kiffyEquipeMessages", { pid: P.id, lus: nouveaux }).catch(() => null); msgNonLus = 0; const nb = $(".nav-bas i.nb"); if (nb) nb.remove(); const sb = $(".seg-msg i.nb"); if (sb) sb.remove(); }
+    } catch (e) { if ($("#eq-l")) $("#eq-l").innerHTML = `<div class="vide" style="padding:10px 0">Messages indisponibles : vérifiez la connexion.</div>`; }
+  }
+  async function ecranMessage(deja) {
+    if (!deja && !(await pinGerant())) return aller("#/accueil");
+    if (avecMagasins() && ongletMsg === "equipe") return ecranMessagesEquipe();
     const bloque = P.kiffy && P.kiffy.promo === false;
     app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
       <div class="barre"><a class="retour" href="#/accueil" aria-label="Retour">${S.retour()}</a><span class="t">Message à tous les clients</span></div>
-      <div class="page">
+      <div class="page">${segMessages("clients")}
         ${bloque ? `<div class="pause">Les messages promo ne sont pas activés pour ce commerce. Contactez NFC WORK.</div>` : ""}
         <div class="carte" style="display:flex;flex-direction:column;gap:12px">
           <label class="champ">Titre<input id="m-t" maxlength="60" placeholder="Ce week-end chez nous"></label>
@@ -938,7 +1107,7 @@
         <p class="err" id="m-e"></p>
         <button class="btn-noir" id="m-go" ${bloque ? "disabled" : ""}>${S.envoyer}Envoyer</button>
       </div>${nav("message")}</div>`;
-    brancherAdmin();
+    brancherAdmin(); brancherSeg();
     const ap = () => { const t = $("#m-t").value.trim(), x = $("#m-x").value.trim(); $("#m-ap").textContent = [t, x].filter(Boolean).join(" — ") || "Votre message apparaîtra ici"; };
     $("#m-t").oninput = ap; $("#m-x").oninput = ap; ap();
     $("#m-go").onclick = async () => {
@@ -1012,8 +1181,10 @@
           ${opt("r-prog", ic("target"), modePoints(P) ? "Points et cadeaux" : "Objectif et récompense", modePoints(P) ? `${paliersDe(P).length} cadeau${paliersDe(P).length > 1 ? "x" : ""}` : `${objectif(P)} ${unite(P)}`)}
           ${opt("r-anniv", ic("cake"), "Anniversaires", P.cadeauAnniv || "")}
           ${opt("r-parrain", ic("user-plus"), "Parrainage", !parrainPermis(P) ? "Pro" : P.parrainActif === true ? "activé" : "désactivé")}</div>
+        ${enGroupe() ? `<div class="carte menu"><div class="sect">DESIGN DE LA CARTE</div>${opt("r-design-g", ic("palette"), "Logo, couleur, photo", nomCourt(P))}</div>` : ""}
+        ${avecMagasins() ? `<div class="carte menu"><div class="sect">MAGASINS</div>${opt("r-mags", ic("building-store"), "Magasins", `${magActifs().length} actif${magActifs().length > 1 ? "s" : ""}`)}${opt("r-magtel", ic("map-pin"), "Magasin de ce téléphone", nomMag(magTel()) || "aucun")}</div>` : ""}
         <div class="carte menu"><div class="sect" style="display:flex;align-items:center;gap:6px">${ic("lock", 14)} DESIGN DE LA CARTE · NFC WORK</div>
-          ${opt("r-design", ic("palette"), "Logo, couleur, photo, nom", "")}
+          ${opt("r-design", ic("palette"), enGroupe() ? "Nom et règle de la carte" : "Logo, couleur, photo, nom", "")}
           ${opt("r-lieu", ic("map-pin"), "Adresses et liens", nbLieux ? `${nbLieux} lieu${nbLieux > 1 ? "x" : ""}` : "")}
           <div class="verrou-note">${ic("lock", 16)}<span>Contactez NFC WORK pour modifier le design, le nom, les adresses, la règle ou les liens de la carte.</span></div></div>
         <div class="carte menu"><div class="sect">L’ÉQUIPE</div>
@@ -1031,6 +1202,14 @@
       </div>${nav("reglages")}</div>`;
     brancherAdmin();
     $("#r-design").onclick = () => designLecture();
+    if ($("#r-design-g")) $("#r-design-g").onclick = () => designGroupe();
+    if ($("#r-mags")) $("#r-mags").onclick = () => gererMagasins();
+    if ($("#r-magtel")) $("#r-magtel").onclick = () => {
+      const f = feuille(`<h2>Magasin de ce téléphone</h2><p class="muted" style="margin:0;font-size:13.5px">Les visites ajoutées par le gérant sur ce téléphone sont comptées pour ce magasin.</p>
+        <div class="carte liste">${[{ id: "", nom: "Aucun" }, ...magActifs()].map(m => `<button class="ligne" data-mt="${esc(m.id)}"><span class="txt"><b>${esc(m.nom)}</b></span>${m.id === magTel() ? S.coche(20, "#16C172") : ""}</button>`).join("")}</div>
+        <button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
+      $$("[data-mt]", f).forEach(b => (b.onclick = () => { lsSet(cleMagTel(), b.dataset.mt || null); f.remove(); toast("Enregistré sur ce téléphone"); ecranReglages(true); }));
+    };
     $("#r-prog").onclick = () => modePoints(P) ? aller("#/mode") : reglageProgramme();
     $("#r-mode").onclick = () => aller("#/mode");
     $("#r-anniv").onclick = () => aller("#/anniversaires");
@@ -1072,6 +1251,79 @@
       ${vueAdmin ? `<button class="btn-noir moyen" id="dl-adm">${ic("palette", 18)} Modifier (NFC WORK)</button>` : WHATSAPP ? `<a class="btn-vert" href="https://wa.me/${WHATSAPP}?text=${encodeURIComponent(`Bonjour NFC WORK, je voudrais modifier ${lieux ? "les adresses / liens" : "le design"} de ma carte Kiffy (${P.nom}).`)}" target="_blank" rel="noopener">${ic("whatsapp", 20)} Contacter NFC WORK</a>` : ""}
       <button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
     if ($("#dl-adm", f)) $("#dl-adm", f).onclick = () => { const pid = P.id; f.remove(); $("#quitte-vue") && $("#quitte-vue").click(); setTimeout(() => aller("#/admin/modifier/" + encodeURIComponent(pid)), 50); };
+  }
+  // 🏬 magasins du commerce : ajouter, renommer, désactiver (jamais supprimer : les statistiques restent)
+  function gererMagasins() {
+    const L = magasins().map(m => ({ ...m }));
+    const dessiner = f => { $("#mg-l", f).innerHTML = L.length ? L.map((m, i) => `<div class="ligne"><span class="txt"><b style="${m.actif === false ? "opacity:.5" : ""}">${esc(m.nom)}</b><span>${m.actif === false ? "désactivé" : "actif"}</span></span>
+      <button class="lien" data-mr="${i}">Renommer</button><button class="lien${m.actif === false ? "" : " danger"}" data-ma="${i}">${m.actif === false ? "Réactiver" : "Désactiver"}</button></div>`).join("") : `<div class="vide" style="padding:8px 0">Aucun magasin.</div>`;
+      $$("[data-mr]", f).forEach(b => (b.onclick = async () => { const m = L[+b.dataset.mr], n = await demander("Renommer le magasin", m.nom); if (!n) return; m.nom = n; await enreg(f); }));
+      $$("[data-ma]", f).forEach(b => (b.onclick = async () => { const m = L[+b.dataset.ma]; m.actif = m.actif === false; await enreg(f); })); };
+    const enreg = async f => {
+      try { await appel("kiffyReglages", { pid: P.id, champs: { magasins: L } }); P.magasins = L.map(m => ({ ...m })); toast("Magasins enregistrés"); dessiner(f); }
+      catch (e) { erreur(e); L.splice(0, L.length, ...magasins().map(m => ({ ...m }))); dessiner(f); }
+    };
+    const f = feuille(`<h2>Magasins · ${esc(nomCourt(P))}</h2><div class="carte liste" id="mg-l"></div>
+      <div style="display:flex;gap:8px"><input id="mg-n" class="champ-libre" maxlength="40" placeholder="Nouveau magasin" style="flex:1;min-width:0"><button class="btn-noir" id="mg-add" style="width:auto;padding:12px 16px">Ajouter</button></div>
+      <button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`, { surFermer: () => route() });
+    dessiner(f);
+    $("#mg-add", f).onclick = async () => {
+      const n = $("#mg-n", f).value.trim(); if (!n) return;
+      let id = slugify(n).slice(0, 24) || "magasin"; for (let i = 2; L.some(m => m.id === id); i++) id = slugify(n).slice(0, 22) + "-" + i;
+      L.push({ id, nom: n.slice(0, 40), actif: true }); $("#mg-n", f).value = ""; await enreg(f);
+    };
+  }
+  const demander = (titre, v) => new Promise(ok => {
+    const f = feuille(`<h2>${esc(titre)}</h2><label class="champ">Nom<input id="dq" maxlength="40" value="${esc(v || "")}"></label><button class="btn-noir moyen" id="dq-ok">Enregistrer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`, { surFermer: () => ok("") });
+    setTimeout(() => $("#dq", f).focus(), 50);
+    $("#dq-ok", f).onclick = () => { const x = $("#dq", f).value.trim(); f.remove(); ok(x); };
+  });
+  // 🎨 la Propriétaire d'un groupe règle le design de chaque carte : logo, couleur, photo (Apple et Google Wallet suivent)
+  async function designGroupe() {
+    if (!(await pinGerant())) return;
+    const fd = await db.doc("fidFonds/" + P.id).get().catch(() => null), perso0 = fd && fd.exists && fd.data().png ? fd.data() : null;
+    const s0 = { couleur: P.couleur || "#16C172", logoData: logoSrc(P), logoPng: P.logoPng || "", fond: P.fondMetier || "", perso: perso0 ? { png: perso0.png, jpg: perso0.jpg || "", deja: true } : null };
+    const s1 = JSON.parse(JSON.stringify(s0));
+    const metiersPhoto = [...new Set([P.metier, "patisserie", "cafe", "the", "glacier", "resto", "vetement", "parfumerie", "beaute"])].filter(k => k && METIERS[k] && AVEC_PHOTO(k)).slice(0, 7);
+    const palette = COULEURS.some(c => c.toLowerCase() === s0.couleur.toLowerCase()) ? COULEURS : [s0.couleur, ...COULEURS.slice(0, 17)];
+    const f = feuille(`<h2>Design · ${esc(nomCourt(P))}</h2>
+      <div class="apercu" id="dg-ap"></div>
+      <div class="carte" style="display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;align-items:center;gap:12px"><label class="logo-btn" id="dg-lg" style="display:flex;align-items:center;justify-content:center;cursor:pointer"></label><span class="muted" style="font-size:13px">Touchez pour changer le logo</span></div>
+        <div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:8px">Couleur</div><div class="couleurs" id="dg-c">${palette.map(c => `<button type="button" data-c="${esc(c)}" style="background:${esc(c)}" aria-label="Couleur ${esc(c)}"></button>`).join("")}</div></div>
+        <div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:8px">Photo de la carte</div><div class="grille3" id="dg-p">
+          <button type="button" data-f="perso" class="photo-choix" id="dg-perso"><span>Ma photo</span></button>
+          <button type="button" data-f="unie" class="photo-choix"><span style="color:var(--noir);text-shadow:none">Couleur unie</span></button>
+          ${metiersPhoto.map(k => `<button type="button" data-f="${k}" class="photo-choix"><img src="${vignetteMetier(k)}" alt=""><span>${esc(nomMetier(k))}</span></button>`).join("")}</div>
+          <input type="file" accept="image/*" id="dg-pf" hidden></div>
+      </div>
+      <p class="err" id="dg-e"></p><button class="btn-noir moyen" id="dg-ok">Enregistrer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+    const majAp = () => {
+      const col = s1.couleur, ink = clair(col) ? "#0A0A0A" : "#FFFFFF", photo = s1.perso ? s1.perso.png : s1.fond && s1.fond !== "unie" ? photoMetier(s1.fond) : "";
+      $("#dg-ap", f).style.background = col;
+      $("#dg-ap", f).innerHTML = `<div class="h"><span class="lg">${s1.logoData ? `<img src="${esc(s1.logoData)}" alt="">` : esc(initiale(P.nom))}</span><span class="nm" style="color:${ink}">${esc(P.nom)}</span></div>${photo ? `<div class="bd" style="background-image:url('${photo}');background-size:cover;background-position:center;height:92px;border-radius:12px;margin-top:10px"></div>` : `<div style="height:92px"></div>`}`;
+      $("#dg-lg", f).innerHTML = (s1.logoData ? `<img src="${esc(s1.logoData)}" alt="">` : "+ Logo") + `<input type="file" accept="image/*" id="dg-lf" hidden>`;
+      $("#dg-lf", f).onchange = surLogo;
+      $$("[data-c]", f).forEach(b => b.classList.toggle("on", b.dataset.c.toLowerCase() === col.toLowerCase()));
+      $("#dg-perso", f).innerHTML = (s1.perso ? `<img src="${esc(s1.perso.jpg || s1.perso.png)}" alt="">` : "") + `<span${s1.perso ? "" : ' style="color:var(--noir);text-shadow:none"'}>${s1.perso ? "Ma photo ✓" : "+ Ma photo"}</span>`;
+      $$("[data-f]", f).forEach(b => b.classList.toggle("on", b.dataset.f === (s1.perso ? "perso" : s1.fond || "unie")));
+    };
+    const surLogo = async e => { const fi = e.target.files[0]; if (!fi) return; try { const r = await lireLogo(fi); s1.logoData = r.data; s1.logoPng = r.png; majAp(); } catch (x) { toast("Image illisible : essayez une capture d’écran du logo.", true); } };
+    $$("[data-c]", f).forEach(b => (b.onclick = () => { s1.couleur = b.dataset.c; majAp(); }));
+    $$("[data-f]", f).forEach(b => (b.onclick = () => { if (b.dataset.f === "perso") { $("#dg-pf", f).click(); return; } s1.perso = null; s1.fond = b.dataset.f; majAp(); }));
+    $("#dg-pf", f).onchange = async e => { const fi = e.target.files[0]; if (!fi) return; try { const r = await lireFond(fi); s1.perso = { png: r.png, jpg: r.jpg }; majAp(); } catch (x) { toast("Photo illisible ou trop lourde.", true); } };
+    majAp();
+    $("#dg-ok", f).onclick = async () => {
+      const champs = {};
+      if (s1.couleur !== s0.couleur) champs.couleur = s1.couleur;
+      if (s1.logoData !== s0.logoData) { champs.logoData = s1.logoData; champs.logoPng = s1.logoPng; }
+      if (s1.perso && !s1.perso.deja) champs.fondPerso = { png: s1.perso.png, jpg: s1.perso.jpg };
+      else if (!s1.perso) { if (s0.perso) champs.fondPerso = null; if (s1.fond !== s0.fond || s0.perso) champs.fondMetier = s1.fond === "unie" ? "unie" : s1.fond; }
+      if (!Object.keys(champs).length) { f.remove(); return; }
+      const b = $("#dg-ok", f); b.disabled = true; b.textContent = "Enregistrement…";
+      try { await appel("kiffyDesign", { pid: P.id, champs }); f.remove(); toast("Design enregistré : les cartes Wallet se mettent à jour", true); }
+      catch (e) { $("#dg-e", f).textContent = (e && e.message) || "Enregistrement impossible."; b.disabled = false; b.textContent = "Enregistrer"; }
+    };
   }
   function reglageProgramme() {
     const f = feuille(`<h2>Objectif et récompense</h2>
@@ -1253,30 +1505,39 @@
       <div class="barre"><a class="retour" href="#/reglages" aria-label="Retour">${S.retour()}</a><span class="t">Employés et codes PIN</span></div>
       <div class="page">
         <div class="carte menu"><button class="opt" id="e-ger"><span class="ico">${ic("key")}</span><span class="l">Code du gérant</span><span class="v">${pins.gerant ? "défini" : "à créer"}</span><span class="chev">${S.chev()}</span></button></div>
-        <div class="carte liste">${L.length ? L.map(e => `<div class="ligne"><span class="av" style="${e.actif === false ? "opacity:.45" : ""}">${esc(initiale(e.nom))}</span><span class="txt"><b>${esc(e.nom)}</b><span>${e.actif === false ? "désactivé" : pins[e.id] ? "code défini" : "pas de code"}${e.m && e.m[moisCle()] ? ` · ${e.m[moisCle()]} visite${e.m[moisCle()] > 1 ? "s" : ""} ce mois` : ""}</span></span>${e.actif === false ? `<button class="lien" data-r="${esc(e.id)}">Réactiver</button>` : `<button class="lien" data-p="${esc(e.id)}">${pins[e.id] ? "Changer le code" : "Donner un code"}</button>`}</div>`).join("") : `<div class="vide">Aucun employé. Ajoutez-en un : il aura son propre code et ne pourra que scanner.</div>`}</div>
+        <div class="carte liste">${L.length ? L.map(e => `<div class="ligne"><span class="av" style="${e.actif === false ? "opacity:.45" : ""}">${esc(initiale(e.nom))}</span><span class="txt"><b>${esc(e.nom)}</b><span>${e.actif === false ? "désactivé" : pins[e.id] ? "code défini" : "pas de code"}${avecMagasins() ? ` · ${esc(nomMag(e.magasin) || "sans magasin")}` : ""}${e.m && e.m[moisCle()] ? ` · ${e.m[moisCle()]} visite${e.m[moisCle()] > 1 ? "s" : ""} ce mois` : ""}</span></span>${e.actif === false ? `<button class="lien" data-r="${esc(e.id)}">Réactiver</button>` : `<button class="lien" data-p="${esc(e.id)}">${pins[e.id] ? "Changer le code" : "Donner un code"}</button>`}</div>`).join("") : `<div class="vide">Aucun employé. Ajoutez-en un : il aura son propre code et ne pourra que scanner.</div>`}</div>
         <button class="btn-noir moyen" id="e-add">${ic("user-plus", 20)} Ajouter un employé</button>
-        <div class="petit">Un employé ne voit que le scan : pas de liste de clients, pas de téléphones, pas de messages ni de réglages.</div>
+        <div class="petit">${avecMagasins() ? "Un employé ne voit que le scan de son commerce : ajouter une visite, valider un cadeau, annuler sa dernière opération (10 min) et écrire à la Propriétaire. Pas de statistiques, de réglages ni de liste de clients." : "Un employé ne voit que le scan : pas de liste de clients, pas de téléphones, pas de messages ni de réglages."}</div>
       </div>${nav("reglages")}</div>`;
     brancherAdmin();
     $("#e-ger").onclick = () => nouveauCode("gerant", "le gérant");
     $$("[data-p]").forEach(b => (b.onclick = () => { const e = employes.find(x => x.id === b.dataset.p); gererEmploye(e); }));
     $$("[data-r]").forEach(b => (b.onclick = async () => { try { await db.doc("fidEmployes/" + b.dataset.r).update({ actif: true }); toast("Employé réactivé"); } catch (e) { erreur(e); } }));
     $("#e-add").onclick = () => {
-      const f = feuille(`<h2>Nouvel employé</h2><label class="champ">Prénom<input id="en" maxlength="40" placeholder="Karim"></label><button class="btn-noir moyen" id="en-ok">Ajouter puis choisir son code</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      const M = magActifs();
+      const f = feuille(`<h2>Nouvel employé${avecMagasins() ? " · " + esc(nomCourt(P)) : ""}</h2><label class="champ">Prénom<input id="en" maxlength="40" placeholder="Karim"></label>
+        ${M.length ? `<label class="champ">Magasin<select id="em">${M.map(m => `<option value="${esc(m.id)}"${m.id === magTel() ? " selected" : ""}>${esc(m.nom)}</option>`).join("")}</select></label>` : avecMagasins() ? `<p class="err" style="margin:0">Ajoutez d’abord un magasin (Réglages → Magasins).</p>` : ""}<button class="btn-noir moyen" id="en-ok">Ajouter puis choisir son code</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
       setTimeout(() => $("#en", f).focus(), 50);
       $("#en-ok", f).onclick = async () => {
         const nom = $("#en", f).value.trim(); if (!nom) return;
+        const mag = $("#em", f) ? $("#em", f).value : "";
+        if (avecMagasins() && !mag) { toast("Choisissez le magasin de l’employé."); return; }
         try {
           const ref = db.collection("fidEmployes").doc(rid(14));
-          await ref.set({ pid: P.id, ownerEmail: P.ownerEmail, nom, m: {}, actif: true, lastAt: TS.fromMillis(0), createdAt: FV.serverTimestamp() });
+          await ref.set({ pid: P.id, ownerEmail: P.ownerEmail, nom, m: {}, actif: true, lastAt: TS.fromMillis(0), createdAt: FV.serverTimestamp(), ...(mag ? { magasin: mag } : {}) });
           f.remove(); nouveauCode(ref.id, nom);
         } catch (e) { erreur(e); }
       };
     };
   }
   function gererEmploye(e) {
-    const f = feuille(`<h2>${esc(e.nom)}</h2><button class="btn-noir moyen" id="g-c">${pins[e.id] ? "Changer son code" : "Donner un code"}</button>${pins[e.id] ? `<button class="btn-clair" id="g-x" style="padding:12px">Retirer son code</button>` : ""}<button class="btn-clair danger" id="g-d" style="padding:12px">Désactiver ${esc(e.nom)}</button><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
+    const f = feuille(`<h2>${esc(e.nom)}</h2><button class="btn-noir moyen" id="g-c">${pins[e.id] ? "Changer son code" : "Donner un code"}</button>${pins[e.id] ? `<button class="btn-clair" id="g-x" style="padding:12px">Retirer son code</button>` : ""}${magActifs().length ? `<button class="btn-clair" id="g-m" style="padding:12px">Magasin : ${esc(nomMag(e.magasin) || "aucun")}</button>` : ""}<button class="btn-clair danger" id="g-d" style="padding:12px">Désactiver ${esc(e.nom)}</button><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
     $("#g-c", f).onclick = () => { f.remove(); nouveauCode(e.id, e.nom); };
+    if ($("#g-m", f)) $("#g-m", f).onclick = () => {
+      f.remove();
+      const g = feuille(`<h2>Magasin de ${esc(e.nom)}</h2><div class="carte liste">${magActifs().map(m => `<button class="ligne" data-mg="${esc(m.id)}"><span class="txt"><b>${esc(m.nom)}</b></span>${m.id === e.magasin ? S.coche(20, "#16C172") : ""}</button>`).join("")}</div><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
+      $$("[data-mg]", g).forEach(b => (b.onclick = async () => { try { await db.doc("fidEmployes/" + e.id).update({ magasin: b.dataset.mg }); g.remove(); toast("Magasin enregistré"); } catch (x) { erreur(x); } }));
+    };
     if ($("#g-x", f)) $("#g-x", f).onclick = async () => { try { await db.doc("fidSecrets/" + P.id).update({ ["pins." + e.id]: FV.delete() }); f.remove(); await chargerPins(P.id); toast("Code retiré"); } catch (x) { erreur(x); } };
     $("#g-d", f).onclick = async () => { if (!(await confirmer(`Désactiver ${e.nom} ?`, "Son code ne marchera plus. Ses visites restent comptées.", "Désactiver", true))) return; try { await db.doc("fidEmployes/" + e.id).update({ actif: false }); await db.doc("fidSecrets/" + P.id).update({ ["pins." + e.id]: FV.delete() }).catch(() => {}); f.remove(); await chargerPins(P.id); toast("Employé désactivé"); } catch (x) { erreur(x); } };
   }
@@ -1433,6 +1694,9 @@
           ${opt("a-cli", ic("users"), "Clients du commerce", String(st.n))}
           ${opt("a-msg", ic("send"), "Message Wallet aux clients", "")}
           ${opt("a-pl", ic("qrcode"), "Plaque liée", pl || "aucune")}</div>
+        <div class="carte menu"><div class="sect">GROUPE ET MAGASINS</div>
+          ${opt("a-grp", ic("world"), "Groupe", grpId(p) ? p.groupe.nom || p.groupe.id : "aucun")}
+          ${opt("a-mags", ic("building-store"), "Magasins", magasins(p).length ? `${magActifs(p).length} actif${magActifs(p).length > 1 ? "s" : ""}` : "aucun")}</div>
         <div class="carte menu"><div class="sect">ACCÈS DU GÉRANT</div>
           ${opt("a-acc", ic("mail"), "Renvoyer l’e-mail d’accès", "")}
           ${opt("a-mdp", ic("key"), "Réinitialiser le mot de passe", "")}
@@ -1463,6 +1727,8 @@
     $("#a-cli").onclick = () => aller("#/admin/clients/" + encodeURIComponent(pid));
     $("#a-msg").onclick = () => ADM && ADM.messageClients(p);
     $("#a-pl").onclick = () => feuillePlaqueCommerce(p, () => adminCommerce(pid));
+    $("#a-grp").onclick = () => aller("#/admin/groupes" + (grpId(p) ? "/" + encodeURIComponent(grpId(p)) : ""));
+    $("#a-mags").onclick = () => magasinsAdmin(p, recharger);
     $("#a-acc").onclick = () => envoyerAcces(p);
     $("#a-mdp").onclick = async () => {
       if (!p.ownerEmail) return toast("Pas d’e-mail de gérant.");
@@ -1571,22 +1837,23 @@
     });
     return fichier(nom, pdf.output("blob"), nom);
   }
-  async function lierPlaque(code, pid, nom) {
+  async function lierPlaque(code, pid, nom, mag) {
     const ref = db.doc("fidPlaques/" + code), d = await ref.get();
     if (!d.exists) { toast(`Plaque ${code} inconnue : générez-la d’abord (onglet Plaques).`, true); return false; }
     const ex = d.data().pid;
-    if (ex === pid) { toast(`${code} est déjà liée à ${nom}.`); return true; }
+    if (ex === pid && (d.data().magasin || "") === (mag || "")) { toast(`${code} est déjà liée à ${nom}.`); return true; }
+    if (ex === pid) { await ref.update({ magasin: mag || null }); journal("plaque", `${code} : magasin ${mag || "aucun"}`, { id: pid, nom }); toast(`${code} · magasin enregistré`); return true; }
     if (ex) { const autre = (progsAdmin.find(x => x.id === ex) || { nom: ex }).nom; if (!(await confirmer("Plaque déjà liée", `${code} est liée à ${autre}. La déplacer vers ${nom} ?`, "Déplacer"))) return false; }
     const b = db.batch();
     journal("plaque", `${code} liée${ex ? " (déplacée)" : ""}`, { id: pid, nom });
-    b.update(ref, { pid, lieLe: FV.serverTimestamp() });
+    b.update(ref, { pid, magasin: mag || null, lieLe: FV.serverTimestamp() });
     b.update(db.doc("fidProgrammes/" + pid), { plaque: code });   // le gérant lit sa plaque ici (la liste des plaques est réservée à l'admin)
     if (ex) b.update(db.doc("fidProgrammes/" + ex), { plaque: FV.delete() });
     await b.commit(); toast(`${code} liée à ${nom}`); return true;
   }
   async function delierPlaque(code) {
     const ref = db.doc("fidPlaques/" + code), d = await ref.get(), pid = d.exists && d.data().pid;
-    const b = db.batch(); b.update(ref, { pid: null, lieLe: null });
+    const b = db.batch(); b.update(ref, { pid: null, magasin: null, lieLe: null });
     journal("plaque", `${code} déliée`, { id: pid || "", nom: pid ? (progsAdmin.find(x => x.id === pid) || { nom: pid }).nom : "" });
     if (pid) { const p = await db.doc("fidProgrammes/" + pid).get(); if (p.exists && p.data().plaque === code) b.update(p.ref, { plaque: FV.delete() }); }
     await b.commit();
@@ -1620,12 +1887,13 @@
     try { await chargerAdmin(); L = (await db.collection("fidPlaques").get()).docs.map(d => ({ code: d.id, ...d.data() })); } catch (e) { erreur(e); }
     L.sort((a, b) => (b.lot || 0) - (a.lot || 0) || a.code.localeCompare(b.code));
     const nom = pid => (progsAdmin.find(p => p.id === pid) || { nom: pid }).nom;
+    const progDe = pid => progsAdmin.find(p => p.id === pid) || {};
     const nL = L.filter(x => x.pid).length, V = L.filter(x => filtrePl === "tous" || (filtrePl === "libres" ? !x.pid : !!x.pid));
     app.innerHTML = `<div class="ecran nav"><div class="titre-page"><h1>Plaques</h1><p>${L.length} plaque${L.length > 1 ? "s" : ""} · ${nL} liée${nL > 1 ? "s" : ""} · ${L.length - nL} libre${L.length - nL > 1 ? "s" : ""}</p></div>
       <div class="page" style="gap:12px">
         <div class="actions-g"><button class="btn-noir moyen" id="pl-gen">${S.plus(20, "#16C172")} Générer des plaques</button></div>
         <div class="puces">${[["tous", "Toutes"], ["libres", "Libres"], ["liees", "Liées"]].map(([k, t]) => `<button class="puce${filtrePl === k ? " on" : ""}" data-f="${k}">${t}</button>`).join("")}<button class="puce" id="pl-pdf">${ic("file-text", 16)} PDF</button><button class="puce" id="pl-csv">${ic("qrcode", 16)} CSV (NFC)</button></div>
-        <div class="carte liste">${V.length ? V.slice(0, 300).map(x => `<button class="ligne" data-c="${esc(x.code)}"><span class="tuile" style="background:${x.pid ? "#16C172" : "#D5DED9"};color:#0A0A0A">${ic("qrcode", 20)}</span><span class="txt"><b>${esc(x.code)}</b><span>${x.pid ? esc(nom(x.pid)) : "libre"}</span></span>${x.pid ? `<span class="tag menthe">Liée</span>` : `<span class="tag" style="background:#EEF2EF;color:#5B665F">Libre</span>`}</button>`).join("") : `<div class="vide">Aucune plaque. Touchez « Générer des plaques ».</div>`}</div>
+        <div class="carte liste">${V.length ? V.slice(0, 300).map(x => `<button class="ligne" data-c="${esc(x.code)}"><span class="tuile" style="background:${x.pid ? "#16C172" : "#D5DED9"};color:#0A0A0A">${ic("qrcode", 20)}</span><span class="txt"><b>${esc(x.code)}</b><span>${x.pid ? esc(nom(x.pid) + (x.magasin && nomMag(x.magasin, progDe(x.pid)) ? " · " + nomMag(x.magasin, progDe(x.pid)) : "")) : "libre"}</span></span>${x.pid ? `<span class="tag menthe">Liée</span>` : `<span class="tag" style="background:#EEF2EF;color:#5B665F">Libre</span>`}</button>`).join("") : `<div class="vide">Aucune plaque. Touchez « Générer des plaques ».</div>`}</div>
         <div class="petit">PDF à imprimer : une plaque de 10 × 10 cm par page (QR + code). CSV : pour programmer les puces NFC.</div>
       </div>${navAdmin("plaques")}</div>`;
     brancherNavAdmin();
@@ -1648,11 +1916,148 @@
       const x = L.find(y => y.code === b.dataset.c);
       const f = feuille(`<h2>${esc(x.code)}</h2><div class="modele" style="word-break:break-all">${esc(lienPlaque(x.code))}</div>
         <p class="muted" style="margin:0;font-size:14px">${x.pid ? `Liée à <b>${esc(nom(x.pid))}</b>.` : "Libre : pas encore liée."}</p>
+        <label class="champ">Magasin<select id="pm"></select></label>
         <label class="champ">Lier à un commerce<select id="pc">${`<option value="">— choisir —</option>` + progsAdmin.slice().sort((a, c) => String(a.nom).localeCompare(String(c.nom))).map(p => `<option value="${esc(p.id)}"${p.id === x.pid ? " selected" : ""}>${esc(p.nom)}</option>`).join("")}</select></label>
         <button class="btn-noir moyen" id="pc-ok">Lier</button>${x.pid ? `<button class="btn-clair danger" id="pc-d" style="padding:12px">Délier</button>` : ""}<button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
-      $("#pc-ok", f).onclick = async () => { const pid = $("#pc", f).value; if (!pid) return toast("Choisissez un commerce."); try { if (await lierPlaque(x.code, pid, nom(pid))) { f.remove(); adminPlaques(); } } catch (e) { erreur(e); } };
+      // 🏬 le magasin où la plaque est posée (commerces avec magasins)
+      const pm = $("#pm", f), majMags = () => { const M = magActifs(progDe($("#pc", f).value)); pm.innerHTML = `<option value="">${M.length ? "— choisir le magasin —" : "Pas de magasin pour ce commerce"}</option>` + M.map(m => `<option value="${esc(m.id)}"${m.id === x.magasin ? " selected" : ""}>${esc(m.nom)}</option>`).join(""); pm.closest("label").hidden = !M.length; };
+      $("#pc", f).closest("label").after(pm.closest("label")); $("#pc", f).onchange = majMags; majMags();
+      $("#pc-ok", f).onclick = async () => { const pid = $("#pc", f).value; if (!pid) return toast("Choisissez un commerce."); if (magActifs(progDe(pid)).length && !pm.value) return toast("Choisissez le magasin.");
+        try { if (await lierPlaque(x.code, pid, nom(pid), pm.value)) { f.remove(); adminPlaques(); } } catch (e) { erreur(e); } };
       if ($("#pc-d", f)) $("#pc-d", f).onclick = async () => { try { await delierPlaque(x.code); toast("Plaque déliée"); f.remove(); adminPlaques(); } catch (e) { erreur(e); } };
     }));
+  }
+
+  /* ---------- 👥 groupes multi-villes (admin) ---------- */
+  // un groupe = des commerces du même compte (même e-mail de gérant = la Propriétaire) ; chacun garde sa carte et ses clients
+  function groupesAdmin() {
+    const G = {};
+    progsAdmin.forEach(p => { const g = grpId(p); if (g) (G[g] = G[g] || { id: g, nom: p.groupe.nom || g, progs: [] }).progs.push(p); });
+    Object.values(G).forEach(g => g.progs.sort((a, b) => (ms(a.createdAt) || 0) - (ms(b.createdAt) || 0) || String(a.nom).localeCompare(String(b.nom))));
+    return Object.values(G).sort((a, b) => a.nom.localeCompare(b.nom));
+  }
+  async function adminGroupes(gid) {
+    document.body.classList.remove("sombre");
+    try { await chargerAdmin(); } catch (e) { erreur(e); }
+    const L = groupesAdmin(), g = gid ? L.find(x => x.id === gid) : null;
+    if (gid && !g) return aller("#/admin/groupes");
+    if (!g) {
+      app.innerHTML = `<div class="ecran nav"><div class="barre"><a class="retour" href="#/admin/plus" aria-label="Retour">${S.retour()}</a><span class="t">Groupes</span></div>
+        <div class="page" style="gap:12px"><p class="muted" style="margin:0;font-size:13.5px">Un groupe réunit plusieurs commerces (une carte par ville) avec un seul compte Propriétaire : elle passe d’une ville à l’autre et voit les totaux.</p>
+          <div class="carte liste">${L.length ? L.map(x => `<a class="ligne" href="#/admin/groupes/${esc(encodeURIComponent(x.id))}"><span class="tuile" style="background:${esc(x.progs[0].couleur || "#16C172")}">${logoHTML(x.progs[0])}</span><span class="txt"><b>${esc(x.nom)}</b><span>${x.progs.map(p => esc(nomCourt(p))).join(" · ")}</span></span>${S.chev()}</a>`).join("") : `<div class="vide" style="padding:10px 0">Aucun groupe.</div>`}</div>
+          <button class="btn-noir moyen" id="gr-new">${S.plus(20, "#16C172")} Nouveau groupe</button></div>${navAdmin("plus")}</div>`;
+      brancherNavAdmin();
+      $("#gr-new").onclick = () => {
+        const P0 = progsAdmin.filter(p => !grpId(p) && p.ownerEmail).sort((a, b) => String(a.nom).localeCompare(String(b.nom)));
+        const f = feuille(`<h2>Nouveau groupe</h2><label class="champ">Nom du groupe<input id="gn" maxlength="40" placeholder="Jeff de Bruges"></label>
+          <label class="champ">Premier commerce (son gérant devient la Propriétaire)<select id="gp"><option value="">— choisir —</option>${P0.map(p => `<option value="${esc(p.id)}">${esc(p.nom)}</option>`).join("")}</select></label>
+          <button class="btn-noir moyen" id="gn-ok">Créer le groupe</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+        $("#gn-ok", f).onclick = async () => {
+          const nom = $("#gn", f).value.trim(), pid = $("#gp", f).value; if (!nom || !pid) return toast("Nom et premier commerce.");
+          let id = slugify(nom); for (let i = 2; L.some(x => x.id === id); i++) id = slugify(nom) + "-" + i;
+          try { await db.doc("fidProgrammes/" + pid).update({ groupe: { id, nom }, maj: FV.serverTimestamp() }); journal("groupe", `Groupe « ${nom} » créé`, progsAdmin.find(p => p.id === pid)); f.remove(); progsAdmin = []; aller("#/admin/groupes/" + encodeURIComponent(id)); } catch (e) { erreur(e); }
+        };
+      };
+      return;
+    }
+    const proprio = String(g.progs[0].ownerEmail || "").toLowerCase();
+    const libres = progsAdmin.filter(p => !grpId(p) && String(p.ownerEmail || "").toLowerCase() === proprio);
+    app.innerHTML = `<div class="ecran nav"><div class="barre"><a class="retour" href="#/admin/groupes" aria-label="Retour">${S.retour()}</a><span class="t">Groupe · ${esc(g.nom)}</span></div>
+      <div class="page" style="gap:12px">
+        <div class="carte" style="display:flex;flex-direction:column;gap:6px"><div class="kv"><span class="muted">Propriétaire (compte de connexion)</span><b style="text-align:right;word-break:break-all">${esc(proprio || "—")}</b></div>
+          <p class="muted" style="margin:0;font-size:12.5px">Avec cette seule connexion, elle passe d’un commerce à l’autre (sélecteur en haut de l’app) et voit « Tous ».</p></div>
+        <div class="carte liste">${g.progs.map(p => `<div class="ligne"><span class="tuile" style="background:${esc(p.couleur || "#16C172")}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${magasins(p).length ? esc(magActifs(p).map(m => m.nom).join(", ")) : "aucun magasin"}</span></span>
+          <button class="lien" data-ouvre="${esc(p.id)}">Ouvrir</button>${g.progs.length > 1 ? `<button class="lien danger" data-det="${esc(p.id)}">Retirer</button>` : ""}</div>`).join("")}</div>
+        <button class="btn-noir moyen" id="gr-ville">${S.plus(20, "#16C172")} Ajouter une ville (copie d’une carte)</button>
+        ${libres.length ? `<button class="btn-clair" id="gr-att" style="padding:12px">Rattacher un commerce existant</button>` : ""}
+        <button class="btn-clair" id="gr-ren" style="padding:12px">Renommer le groupe</button>
+        <div class="petit">Seuls les commerces du même compte (${esc(proprio)}) peuvent être rattachés : leurs cartes clients en dépendent.</div>
+      </div>${navAdmin("plus")}</div>`;
+    brancherNavAdmin();
+    $$("[data-ouvre]").forEach(b => (b.onclick = () => aller("#/admin/c/" + encodeURIComponent(b.dataset.ouvre))));
+    $$("[data-det]").forEach(b => (b.onclick = async () => { const p = g.progs.find(x => x.id === b.dataset.det);
+      if (!(await confirmer(`Retirer ${p.nom} du groupe ?`, "Sa carte et ses clients ne changent pas. La Propriétaire ne le verra plus dans « Tous ».", "Retirer", true))) return;
+      try { await db.doc("fidProgrammes/" + p.id).update({ groupe: FV.delete(), maj: FV.serverTimestamp() }); journal("groupe", `Retiré du groupe « ${g.nom} »`, p); progsAdmin = []; adminGroupes(g.id); } catch (e) { erreur(e); } }));
+    $("#gr-ren").onclick = async () => { const n = await demander("Renommer le groupe", g.nom); if (!n) return;
+      try { const b = db.batch(); g.progs.forEach(p => b.update(db.doc("fidProgrammes/" + p.id), { groupe: { id: g.id, nom: n } })); await b.commit(); progsAdmin = []; adminGroupes(g.id); } catch (e) { erreur(e); } };
+    if ($("#gr-att")) $("#gr-att").onclick = () => {
+      const f = feuille(`<h2>Rattacher un commerce</h2><div class="carte liste">${libres.map(p => `<button class="ligne" data-a="${esc(p.id)}"><span class="txt"><b>${esc(p.nom)}</b></span>${S.chev()}</button>`).join("")}</div><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      $$("[data-a]", f).forEach(b => (b.onclick = async () => { try { await db.doc("fidProgrammes/" + b.dataset.a).update({ groupe: { id: g.id, nom: g.nom }, maj: FV.serverTimestamp() }); f.remove(); progsAdmin = []; adminGroupes(g.id); } catch (e) { erreur(e); } }));
+    };
+    $("#gr-ville").onclick = () => {
+      const src = g.progs[0];
+      const f = feuille(`<h2>Nouvelle ville · ${esc(g.nom)}</h2><p class="muted" style="margin:0;font-size:13px">Nouvelle carte, séparée : même design, même logo, mêmes récompenses (modifiables ensuite). Aucun client copié.</p>
+        <label class="champ">Copier la carte de<select id="gv-s">${g.progs.map(p => `<option value="${esc(p.id)}">${esc(p.nom)}</option>`).join("")}</select></label>
+        <label class="champ">Ville<input id="gv-v" maxlength="30" placeholder="Kénitra"></label>
+        <label class="champ">Nom de la carte<input id="gv-n" maxlength="40" placeholder="${esc(String(g.nom).toUpperCase())} VILLE"></label>
+        <label class="champ">Magasins (un par ligne)<textarea id="gv-m" rows="2" placeholder="Kénitra"></textarea></label>
+        <p class="err" id="gv-e"></p><button class="btn-noir moyen" id="gv-ok">Créer la carte</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      $("#gv-v", f).oninput = () => { const v = $("#gv-v", f).value.trim(); $("#gv-n", f).placeholder = `${String(g.nom).toUpperCase()} ${v.toUpperCase() || "VILLE"}`; $("#gv-m", f).placeholder = v || "Kénitra"; };
+      $("#gv-ok", f).onclick = async () => {
+        const ville = $("#gv-v", f).value.trim(), nom = $("#gv-n", f).value.trim() || $("#gv-n", f).placeholder, mags = ($("#gv-m", f).value.trim() || ville).split(/\n+/).map(x => x.trim()).filter(Boolean);
+        if (!ville) { $("#gv-e", f).textContent = "Écrivez la ville."; return; }
+        const b = $("#gv-ok", f); b.disabled = true; b.textContent = "Création…";
+        try { const id = await creerVille(progsAdmin.find(p => p.id === $("#gv-s", f).value) || src, { nom, ville, magasins: mags, groupe: { id: g.id, nom: g.nom } }); f.remove(); progsAdmin = []; toast(`${nom} créée`, true); aller("#/admin/c/" + encodeURIComponent(id)); }
+        catch (e) { $("#gv-e", f).textContent = (e && e.message) || "Création impossible."; b.disabled = false; b.textContent = "Créer la carte"; }
+      };
+    };
+  }
+  const magsDe = noms => { const out = []; noms.forEach(n => { let id = slugify(n).slice(0, 24) || "magasin"; for (let i = 2; out.some(m => m.id === id); i++) id = slugify(n).slice(0, 22) + "-" + i; out.push({ id, nom: String(n).slice(0, 40), actif: true }); }); return out; };
+  // nouvelle carte pour une autre ville : copie du design et des règles (jamais des clients, de l'abonnement ni de la plaque)
+  const CHAMPS_COPIE = ["metier", "couleur", "logoData", "logoPng", "logo", "fondMetier", "type", "unite", "objectif", "recompense", "dhParPoint", "minMontant", "plafondCommande", "plafondJour", "paliers", "annivPoints",
+    "modeClient", "modeEmploye", "employes", "delaiH", "annivAuto", "annivMessage", "cadeauAnniv", "pack", "parrainAcces", "parrainTampons", "parrainBonus", "parrainPlafond", "lienAvis"];
+  async function creerVille(src, { nom, ville, magasins: mags, groupe, id: idVoulu }) {
+    if (!src || !src.ownerEmail) throw new Error("Carte d’origine introuvable.");
+    let id = idVoulu || slugify(nom);
+    for (let i = 2; ; i++) { const [x, y] = await Promise.all([db.doc("fidProgrammes/" + id).get(), db.doc("settings/fidlien-" + id).get()]); if (!x.exists && !y.exists) break; if (idVoulu) throw new Error("Ce commerce existe déjà."); id = slugify(nom) + "-" + i; }
+    const data = { nom: String(nom).slice(0, 40), ville: String(ville).slice(0, 30), ownerEmail: String(src.ownerEmail).toLowerCase(), actif: true, groupe, magasins: magsDe(mags), lieux: [], parrainActif: false,
+      kiffy: { wallet: !src.kiffy || src.kiffy.wallet !== false, promo: !src.kiffy || src.kiffy.promo !== false, relance: !src.kiffy || src.kiffy.relance !== false, cree: FV.serverTimestamp() },
+      copieDe: src.id, createdAt: FV.serverTimestamp(), maj: FV.serverTimestamp() };
+    CHAMPS_COPIE.forEach(k => { if (src[k] !== undefined) data[k] = src[k]; });
+    await db.doc("fidProgrammes/" + id).set(data);
+    const fd = await db.doc("fidFonds/" + src.id).get().catch(() => null);
+    if (fd && fd.exists) await db.doc("fidFonds/" + id).set({ ...fd.data(), maj: Date.now() });
+    journal("groupe", `Nouvelle ville « ${data.nom} » (copie de ${src.nom})`, { id, nom: data.nom });
+    return id;
+  }
+  // magasins d'un commerce (admin) : ajouter, renommer, désactiver
+  function magasinsAdmin(p, apres) {
+    const L = magasins(p).map(m => ({ ...m }));
+    const f = feuille(`<h2>Magasins · ${esc(p.nom)}</h2><div class="carte liste" id="ma-l"></div>
+      <div style="display:flex;gap:8px"><input id="ma-n" maxlength="40" placeholder="Nouveau magasin" style="flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid var(--bord);font:inherit;font-size:16px"><button class="btn-noir" id="ma-add" style="width:auto;padding:12px 16px">Ajouter</button></div>
+      <button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`, { surFermer: apres });
+    const enreg = async () => { await db.doc("fidProgrammes/" + p.id).update({ magasins: L, maj: FV.serverTimestamp() }); p.magasins = L.map(m => ({ ...m })); journal("magasins", L.map(m => m.nom + (m.actif === false ? " (désactivé)" : "")).join(", "), p); dessiner(); };
+    const dessiner = () => { $("#ma-l", f).innerHTML = L.length ? L.map((m, i) => `<div class="ligne"><span class="txt"><b style="${m.actif === false ? "opacity:.5" : ""}">${esc(m.nom)}</b><span>${m.actif === false ? "désactivé" : "actif"}</span></span><button class="lien" data-r="${i}">Renommer</button><button class="lien${m.actif === false ? "" : " danger"}" data-x="${i}">${m.actif === false ? "Réactiver" : "Désactiver"}</button></div>`).join("") : `<div class="vide" style="padding:8px 0">Aucun magasin.</div>`;
+      $$("[data-r]", f).forEach(b => (b.onclick = async () => { const n = await demander("Renommer le magasin", L[+b.dataset.r].nom); if (!n) return; L[+b.dataset.r].nom = n.slice(0, 40); enreg().catch(erreur); }));
+      $$("[data-x]", f).forEach(b => (b.onclick = () => { const m = L[+b.dataset.x]; m.actif = m.actif === false; enreg().catch(erreur); })); };
+    dessiner();
+    $("#ma-add", f).onclick = () => { const n = $("#ma-n", f).value.trim(); if (!n) return; if (L.some(m => slugify(m.nom) === slugify(n))) return toast("Ce magasin existe déjà.");
+      const [m] = magsDe([n]); let id = m.id; for (let i = 2; L.some(x => x.id === id); i++) id = m.id + "-" + i; L.push({ ...m, id }); $("#ma-n", f).value = ""; enreg().catch(erreur); };
+  }
+  // 👥 Jeff de Bruges (une seule fois, à l'ouverture de l'espace NFC WORK) : groupe, magasins de Rabat, carte de Kénitra
+  const AMORCE_GROUPES = [{ cle: "groupe-jdb-1", rabat: "jeef-de-bruges-rabat", groupe: { id: "jeff-de-bruges", nom: "Jeff de Bruges" },
+    magasins: ["Marjane Hay Riad", "Al Melia", "Centre Ville"], ville: "Rabat", nouvelle: { id: "jeff-de-bruges-kenitra", nom: "JEFF DE BRUGES KÉNITRA", ville: "Kénitra", magasins: ["Kénitra"] } }];
+  let amorceGroupesFaite = false;
+  async function amorcerGroupes() {
+    if (amorceGroupesFaite) return; amorceGroupesFaite = true;
+    const ref = db.doc("kiffyAdmin/amorces"), fait = await ref.get().catch(() => null);
+    const deja = fait && fait.exists ? fait.data() : {};
+    for (const A of AMORCE_GROUPES) {
+      if (deja[A.cle]) continue;
+      const d = await db.doc("fidProgrammes/" + A.rabat).get({ source: "server" }).catch(() => null); if (!d || !d.exists) continue;
+      const src = { id: d.id, ...d.data() };
+      if (grpId(src) && grpId(src) !== A.groupe.id) continue;   // déjà dans un autre groupe : on ne touche à rien
+      const maj = {};
+      if (!grpId(src)) maj.groupe = A.groupe;
+      if (!magasins(src).length) maj.magasins = magsDe(A.magasins);
+      if (!src.ville) maj.ville = A.ville;
+      if (Object.keys(maj).length) await d.ref.update(maj);   // invisibles pour les clients (ni Wallet, ni carte)
+      const k = await db.doc("fidProgrammes/" + A.nouvelle.id).get({ source: "server" });
+      if (!k.exists) await creerVille({ ...src, ...maj }, { ...A.nouvelle, groupe: A.groupe });
+      await ref.set({ [A.cle]: true, maj: FV.serverTimestamp() }, { merge: true });
+      journal("groupe", `Groupe « ${A.groupe.nom} » : ${src.nom} + ${A.nouvelle.nom}`, src);
+      progsAdmin = [];
+    }
   }
 
   /* ---------- créer / modifier un commerce ---------- */
