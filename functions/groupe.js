@@ -10,7 +10,7 @@ const MAG_ID = /^[a-z0-9-]{2,30}$/;
 const enGroupe = p => !!(p && p.groupe && typeof p.groupe === "object" && p.groupe.id);
 const magasinsDe = p => (Array.isArray(p && p.magasins) ? p.magasins : []).filter(m => m && MAG_ID.test(String(m.id || "")));
 // statistiques par magasin / employé : seulement là où il y a un groupe ou des magasins (les autres commerces ne changent pas)
-const avecStats = p => enGroupe(p) || magasinsDe(p).length > 0;
+const avecStats = p => enGroupe(p);   // Jeff de Bruges (groupe) seulement : les autres commerces suivent l'ancien chemin
 const magasinActif = (p, id) => !!id && magasinsDe(p).some(m => m.id === id && m.actif !== false);
 const nomMagasin = (p, id) => { const m = magasinsDe(p).find(x => x.id === id); return m ? String(m.nom || "") : ""; };
 

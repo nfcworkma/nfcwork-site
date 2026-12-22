@@ -249,7 +249,7 @@
   const magasins = p => { p = p || P; return (p && Array.isArray(p.magasins) ? p.magasins : []).filter(m => m && m.id); };
   const magActifs = p => magasins(p).filter(m => m.actif !== false);
   const nomMag = (id, p) => (magasins(p).find(m => m.id === id) || {}).nom || "";
-  const avecMagasins = () => enGroupe() || magasins().length > 0;
+  const avecMagasins = () => enGroupe();   // groupe (Jeff de Bruges) seulement : les autres commerces gardent l'ancien chemin
   // « JEFF DE BRUGES KÉNITRA » dans le groupe « Jeff de Bruges » → « KÉNITRA »
   const nomCourt = p => { const n = String((p && p.nom) || ""), g = String((p && p.groupe && p.groupe.nom) || "").trim(); if (!g) return n;
     const sa = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); return sa(n).startsWith(sa(g)) && n.slice(g.length).trim() ? n.slice(g.length).replace(/^[\s·\-–]+/, "").trim() : n; };
@@ -340,7 +340,7 @@
   function ouvrirGroupe(pid, admin) {
     const src = admin ? [...progsAdmin, ...mesProgs] : mesProgs, p0 = src.find(x => x.id === pid), gid = grpId(p0);
     const statsDe = id => abos.push(db.doc("kiffyStats/" + id).onSnapshot(d => { statsG[id] = d.exists ? d.data() : {}; rafraichir(); }, () => {}));
-    if (!gid) { if (magasins(p0).length) statsDe(pid); return; }
+    if (!gid) return;
     const mail = String((p0 && p0.ownerEmail) || "").toLowerCase();
     progsG = src.filter((x, i, a) => grpId(x) === gid && String(x.ownerEmail || "").toLowerCase() === mail && !x.arch && a.findIndex(y => y.id === x.id) === i)
       .sort((a, b) => (ms(a.createdAt) || 0) - (ms(b.createdAt) || 0) || String(a.nom).localeCompare(String(b.nom)));   // la ville d'origine d'abord
@@ -576,7 +576,7 @@
     if (!vueAdmin) { ssSet(cleSession(P.id), s); lsSet("kiffy-mode-" + P.id, s.mode); }
     location.hash = s.mode === "employe" ? "#/emp" : "#/accueil"; route();
     if (s.mode === "gerant" && !vueAdmin) setTimeout(proposerFaceId, 600);
-    if (!vueAdmin) enregistrerAppareil(s.mode);
+    if (!vueAdmin) enregistrerAppareil(enGroupe() ? s.mode : "");
     if (s.mode === "gerant") setTimeout(majNonLus, 800);
   }
   let jetonPush = "", plateformePush = "";
@@ -584,6 +584,9 @@
   async function enregistrerAppareil(role) {
     if (!NATIF || !window.KiffyNatif || !window.KiffyNatif.push) return;
     try {
+      if (!role) {   // hors groupe : exactement l'ancien chemin (une seule fois, sans rôle)
+        if (jetonPush) return; const r = await window.KiffyNatif.push(); if (r && r.token) { jetonPush = r.token; await appel("kiffyAppareil", { token: r.token, plateforme: r.plateforme }); } return;
+      }
       if (!jetonPush) { const r = await window.KiffyNatif.push(); if (!r || !r.token) return; jetonPush = r.token; plateformePush = r.plateforme; }
       await appel("kiffyAppareil", { token: jetonPush, plateforme: plateformePush, role });
     } catch (e) { console.warn("notifications", e); }
@@ -996,7 +999,7 @@
       }
       b.disabled = true;
       try {
-        const r = await appel("kiffyVisite", { cid: c.id, eid: choisi || "", action: "visite", montant, ...(emp ? {} : { mag: magTel() }) });
+        const r = await appel("kiffyVisite", { cid: c.id, eid: choisi || "", action: "visite", montant, ...(emp || !enGroupe() ? {} : { mag: magTel() }) });
         walletSync(c.id); if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
         if (PT) derniereOp = { cid: c.id, op: r.op, t: Date.now(), texte: `+${r.n} points pour ${montant.toLocaleString("fr-FR")} DH` };
         const msg = PT ? `+${r.n} points · ${r.points} points${r.prochain ? ` · encore ${r.prochain.manque} pour le cadeau` : " · cadeau disponible !"}` : `+${r.n} · ${r.points}/${r.objectif}${r.points >= r.objectif ? " · cadeau prêt !" : ""}`;
@@ -1018,14 +1021,14 @@
       $$("[data-pl]", f).forEach(b => (b.onclick = async () => {
         const x = EP.l[+b.dataset.pl]; if (x.points > pts) return;
         if (!(await confirmer(`Offrir « ${x.cadeau} » ?`, `${x.points} points seront retirés de la carte de ${prenom(c.nom)}.`, "Oui, offrir"))) return;
-        try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", palier: +b.dataset.pl, ...(emp ? { eid: session.eid } : { mag: magTel() }) }); f.remove(); walletSync(c.id);
+        try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", palier: +b.dataset.pl, ...(!enGroupe() ? {} : emp ? { eid: session.eid } : { mag: magTel() }) }); f.remove(); walletSync(c.id);
           if (emp) { dernierResultat = { ok: true, titre: `${prenom(c.nom)} · cadeau offert`, sous: x.cadeau, cid: c.id, op: r.op, t: Date.now() }; return remplacer("#/emp"); }
           derniereOp = { cid: c.id, op: r.op, t: Date.now(), texte: `Cadeau offert : ${x.cadeau}` }; toast("Cadeau offert"); route(true); } catch (e) { erreur(e); }
       }));
     };
     else if ($("#cadeau")) $("#cadeau").onclick = async () => {
       if (!(await confirmer("Offrir le cadeau ?", `${P.recompense || "La récompense"} pour ${prenom(c.nom)}. ${obj} ${u} seront retirés de sa carte.`, "Oui, offrir"))) return;
-      try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", ...(emp ? { eid: session.eid } : { mag: magTel() }) }); walletSync(c.id);
+      try { const r = await appel("kiffyVisite", { cid: c.id, action: "cadeau", ...(!enGroupe() ? {} : emp ? { eid: session.eid } : { mag: magTel() }) }); walletSync(c.id);
         if (emp) { dernierResultat = { ok: true, titre: `${prenom(c.nom)} · cadeau offert`, sous: P.recompense || "Récompense", cid: c.id, op: r.op, t: Date.now() }; return remplacer("#/emp"); }
         toast("Cadeau offert"); } catch (e) { if (emp) { dernierResultat = { ok: false, titre: prenom(c.nom), sous: e.message || "Échec" }; return remplacer("#/emp"); } erreur(e); }
     };
@@ -1514,7 +1517,7 @@
     $$("[data-p]").forEach(b => (b.onclick = () => { const e = employes.find(x => x.id === b.dataset.p); gererEmploye(e); }));
     $$("[data-r]").forEach(b => (b.onclick = async () => { try { await db.doc("fidEmployes/" + b.dataset.r).update({ actif: true }); toast("Employé réactivé"); } catch (e) { erreur(e); } }));
     $("#e-add").onclick = () => {
-      const M = magActifs();
+      const M = enGroupe() ? magActifs() : [];
       const f = feuille(`<h2>Nouvel employé${avecMagasins() ? " · " + esc(nomCourt(P)) : ""}</h2><label class="champ">Prénom<input id="en" maxlength="40" placeholder="Karim"></label>
         ${M.length ? `<label class="champ">Magasin<select id="em">${M.map(m => `<option value="${esc(m.id)}"${m.id === magTel() ? " selected" : ""}>${esc(m.nom)}</option>`).join("")}</select></label>` : avecMagasins() ? `<p class="err" style="margin:0">Ajoutez d’abord un magasin (Réglages → Magasins).</p>` : ""}<button class="btn-noir moyen" id="en-ok">Ajouter puis choisir son code</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
       setTimeout(() => $("#en", f).focus(), 50);
@@ -1531,7 +1534,7 @@
     };
   }
   function gererEmploye(e) {
-    const f = feuille(`<h2>${esc(e.nom)}</h2><button class="btn-noir moyen" id="g-c">${pins[e.id] ? "Changer son code" : "Donner un code"}</button>${pins[e.id] ? `<button class="btn-clair" id="g-x" style="padding:12px">Retirer son code</button>` : ""}${magActifs().length ? `<button class="btn-clair" id="g-m" style="padding:12px">Magasin : ${esc(nomMag(e.magasin) || "aucun")}</button>` : ""}<button class="btn-clair danger" id="g-d" style="padding:12px">Désactiver ${esc(e.nom)}</button><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
+    const f = feuille(`<h2>${esc(e.nom)}</h2><button class="btn-noir moyen" id="g-c">${pins[e.id] ? "Changer son code" : "Donner un code"}</button>${pins[e.id] ? `<button class="btn-clair" id="g-x" style="padding:12px">Retirer son code</button>` : ""}${enGroupe() && magActifs().length ? `<button class="btn-clair" id="g-m" style="padding:12px">Magasin : ${esc(nomMag(e.magasin) || "aucun")}</button>` : ""}<button class="btn-clair danger" id="g-d" style="padding:12px">Désactiver ${esc(e.nom)}</button><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
     $("#g-c", f).onclick = () => { f.remove(); nouveauCode(e.id, e.nom); };
     if ($("#g-m", f)) $("#g-m", f).onclick = () => {
       f.remove();
@@ -1696,7 +1699,8 @@
           ${opt("a-pl", ic("qrcode"), "Plaque liée", pl || "aucune")}</div>
         <div class="carte menu"><div class="sect">GROUPE ET MAGASINS</div>
           ${opt("a-grp", ic("world"), "Groupe", grpId(p) ? p.groupe.nom || p.groupe.id : "aucun")}
-          ${opt("a-mags", ic("building-store"), "Magasins", magasins(p).length ? `${magActifs(p).length} actif${magActifs(p).length > 1 ? "s" : ""}` : "aucun")}</div>
+          ${grpId(p) ? "" : `<div class="petit" style="text-align:left">Magasins et mode équipe : seulement pour un commerce rattaché à un groupe.</div>`}
+          ${!grpId(p) ? "" : opt("a-mags", ic("building-store"), "Magasins", magasins(p).length ? `${magActifs(p).length} actif${magActifs(p).length > 1 ? "s" : ""}` : "aucun")}</div>
         <div class="carte menu"><div class="sect">ACCÈS DU GÉRANT</div>
           ${opt("a-acc", ic("mail"), "Renvoyer l’e-mail d’accès", "")}
           ${opt("a-mdp", ic("key"), "Réinitialiser le mot de passe", "")}
@@ -1728,7 +1732,7 @@
     $("#a-msg").onclick = () => ADM && ADM.messageClients(p);
     $("#a-pl").onclick = () => feuillePlaqueCommerce(p, () => adminCommerce(pid));
     $("#a-grp").onclick = () => aller("#/admin/groupes" + (grpId(p) ? "/" + encodeURIComponent(grpId(p)) : ""));
-    $("#a-mags").onclick = () => magasinsAdmin(p, recharger);
+    if ($("#a-mags")) $("#a-mags").onclick = () => magasinsAdmin(p, recharger);
     $("#a-acc").onclick = () => envoyerAcces(p);
     $("#a-mdp").onclick = async () => {
       if (!p.ownerEmail) return toast("Pas d’e-mail de gérant.");
@@ -1846,14 +1850,14 @@
     if (ex) { const autre = (progsAdmin.find(x => x.id === ex) || { nom: ex }).nom; if (!(await confirmer("Plaque déjà liée", `${code} est liée à ${autre}. La déplacer vers ${nom} ?`, "Déplacer"))) return false; }
     const b = db.batch();
     journal("plaque", `${code} liée${ex ? " (déplacée)" : ""}`, { id: pid, nom });
-    b.update(ref, { pid, magasin: mag || null, lieLe: FV.serverTimestamp() });
+    b.update(ref, { pid, ...(mag || d.data().magasin ? { magasin: mag || null } : {}), lieLe: FV.serverTimestamp() });   // hors groupe : comme avant
     b.update(db.doc("fidProgrammes/" + pid), { plaque: code });   // le gérant lit sa plaque ici (la liste des plaques est réservée à l'admin)
     if (ex) b.update(db.doc("fidProgrammes/" + ex), { plaque: FV.delete() });
     await b.commit(); toast(`${code} liée à ${nom}`); return true;
   }
   async function delierPlaque(code) {
     const ref = db.doc("fidPlaques/" + code), d = await ref.get(), pid = d.exists && d.data().pid;
-    const b = db.batch(); b.update(ref, { pid: null, magasin: null, lieLe: null });
+    const b = db.batch(); b.update(ref, { pid: null, ...(d.exists && d.data().magasin ? { magasin: null } : {}), lieLe: null });
     journal("plaque", `${code} déliée`, { id: pid || "", nom: pid ? (progsAdmin.find(x => x.id === pid) || { nom: pid }).nom : "" });
     if (pid) { const p = await db.doc("fidProgrammes/" + pid).get(); if (p.exists && p.data().plaque === code) b.update(p.ref, { plaque: FV.delete() }); }
     await b.commit();

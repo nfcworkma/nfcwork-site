@@ -266,7 +266,7 @@ exports.kiffyVisite = onCall({ region: REGION, maxInstances: 10 }, async req => 
     emp = { id: e.id, nom: String(e.data().nom || "").slice(0, 40), magasin: String(e.data().magasin || "") };
   }
   // magasin de l'opération (commerces avec magasins) : celui de l'employé, sinon celui choisi sur le téléphone du gérant
-  const magOp = !GR.magasinsDe(p).length ? "" : emp ? (GR.magasinsDe(p).some(m => m.id === emp.magasin) ? emp.magasin : "") : GR.magasinActif(p, String(mag || "")) ? String(mag) : "";
+  const magOp = !GR.enGroupe(p) || !GR.magasinsDe(p).length ? "" : emp ? (GR.magasinsDe(p).some(m => m.id === emp.magasin) ? emp.magasin : "") : GR.magasinActif(p, String(mag || "")) ? String(mag) : "";
   const statsRef = GR.avecStats(p) ? db.doc("kiffyStats/" + pref.id) : null;
   const obj = Math.max(1, parseInt(p.objectif, 10) || 10), mois = kiffyMois(), PTS = POINTS.modePoints(p), jour = jourMaroc();
   const qui = emp ? emp.nom : estAdmin ? "NFC WORK" : "Gérant";
@@ -402,6 +402,7 @@ exports.kiffyReglages = onCall({ region: REGION, maxInstances: 5 }, async req =>
     maj[k] = n;
   }
   // 🏬 magasins (groupes multi-villes) : ajouter, renommer, désactiver — jamais supprimer
+  if ("magasins" in c && !GR.enGroupe(p)) throw new HttpsError("permission-denied", "Magasins : réservé aux groupes.");
   if ("magasins" in c) { const v = GR.verifierMagasins(c.magasins, p.magasins); if (v.err) throw new HttpsError("invalid-argument", v.err); maj.magasins = v.magasins; }
   if ("lienAvis" in c) maj.lienAvis = /^https:\/\/\S{8,300}$/.test(String(c.lienAvis || "").trim()) ? String(c.lienAvis).trim() : "";
   if (!Object.keys(maj).length) throw new HttpsError("invalid-argument", "Rien à enregistrer.");
@@ -768,6 +769,7 @@ exports.kiffyDesign = onCall({ region: REGION, maxInstances: 5, timeoutSeconds: 
 exports.kiffyEquipeMessage = onCall({ region: REGION, maxInstances: 5 }, async req => {
   const { pid, eid, texte } = req.data || {};
   const { ref, p } = await kiffyCommerce(req.auth, pid);
+  if (!GR.enGroupe(p)) throw new HttpsError("permission-denied", "Réservé aux groupes.");
   const t = GR.texteMessage(texte);
   if (!t) throw new HttpsError("invalid-argument", "Écrivez le message.");
   const e = await db.doc("fidEmployes/" + nettoyer(eid)).get();
