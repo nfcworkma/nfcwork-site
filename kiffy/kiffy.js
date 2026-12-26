@@ -258,10 +258,21 @@
   const magTel = () => { const m = lsGet(cleMagTel()) || ""; return magActifs().some(x => x.id === m) ? m : ""; };
 
   /* ---------------- démarrage ---------------- */
-  app.innerHTML = `<div class="chargement"><span class="logo-kiffy">kiffy</span></div>`;
+  // 🔁 un raté au démarrage (réseau lent au réveil du téléphone, serveur qui tarde…) : UN nouvel essai automatique avant « Kiffy ne répond pas ».
+  // Le moment du dernier essai est gardé pour cette session : s'il date de moins d'une minute, le message s'affiche (jamais de boucle).
+  const RELANCE = "kiffy-relance-auto";
+  const relanceRecente = () => { try { return Date.now() - (parseInt(sessionStorage.getItem(RELANCE), 10) || 0) < 60000; } catch (e) { return true; } };
+  let relanceEnCours = false;
+  app.innerHTML = `<div class="chargement"><span class="logo-kiffy">kiffy</span>${relanceRecente() ? `<span class="charge-essai">Connexion…</span>` : ""}</div>`;
   // jamais d'écran figé : si l'écran vert reste plus de 12 s, ou si une erreur survient pendant le chargement → « Réessayer »
   function ecranPanne(detail) {
-    if (!$(".chargement")) return;
+    if (!$(".chargement") || relanceEnCours) return;
+    if (navigator.onLine && !relanceRecente()) {   // 1re panne : on recharge tout seul, l'écran vert reste affiché
+      relanceEnCours = true;
+      try { sessionStorage.setItem(RELANCE, String(Date.now())); } catch (e) {}
+      console.log("Kiffy : nouvel essai automatique", detail ? String(detail).slice(0, 140) : "(délai)");
+      return location.reload();
+    }
     app.innerHTML = `<div class="ecran"><div class="bienvenue-haut" style="height:240px"><div class="logo-kiffy" style="font-size:64px">kiffy</div></div>${S.vague}
       <div class="page" style="padding:18px 24px"><div class="carte"><h3>Kiffy ne répond pas</h3><p class="muted" style="font-size:14px;margin:6px 0 0">${navigator.onLine ? "Le chargement prend trop de temps. Touchez « Réessayer »." : "Pas de connexion internet. Kiffy se relance tout seul dès que le réseau revient."}</p>${detail ? `<p class="muted" style="font-size:11px;margin:8px 0 0">${esc(String(detail).slice(0, 140))}</p>` : ""}</div>
       <button class="btn-noir" id="rp-re">Réessayer</button><button class="btn-clair" id="rp-raz" style="padding:12px">Vider le cache et réessayer</button></div></div>`;
@@ -285,6 +296,8 @@
     if (estAdmin) { if (!/^#\/(admin|voir)/.test(location.hash)) location.hash = "#/admin"; return route(); }
     try {
       const q = await Promise.race([db.collection("fidProgrammes").where("ownerEmail", "==", String(u.email || "").toLowerCase()).get(), new Promise((_, ko) => setTimeout(() => ko(new Error("délai dépassé")), 15000))]);
+      // serveur injoignable : Firestore répond « vide » depuis le cache du téléphone → c'est une panne, pas « aucun commerce »
+      if (q.empty && q.metadata && q.metadata.fromCache) throw new Error("serveur injoignable");
       mesProgs = q.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => !p.arch);
     } catch (e) {   // réseau absent ou trop lent : on propose de réessayer (et pas « aucun commerce »)
       app.innerHTML = `<div class="chargement"><span class="logo-kiffy">kiffy</span></div>`; return ecranPanne(e && e.message);
@@ -1212,6 +1225,7 @@
     // 🏬 choix de la boutique : e-mail seul, commerces en groupe avec magasins (Jeff de Bruges) ; les autres ne voient rien de nouveau
     const choixBq = canalMsg === "email" && avecMagasins() && magActifs().length > 0;
     if (!choixBq || (magMsg && !magActifs().some(m => m.id === magMsg))) magMsg = "";   // autre commerce, magasin désactivé…
+    const toutesBq = canalMsg === "deux" && avecMagasins() && magActifs().length > 0;   // « Les deux » : l'e-mail part à toutes les boutiques
     const nomBq = magMsg ? nomMag(magMsg) : "", deBq = n => (/^[aeiouyàâéèêîïôû]/i.test(n) ? "d’" : "de ") + n;   // « d’Al Melia », « de Centre Ville »
     const maxT = notif ? 60 : 90, maxX = notif ? 300 : 2000;
     brouillonMsg.t = brouillonMsg.t.slice(0, maxT); brouillonMsg.x = brouillonMsg.x.slice(0, maxX);
@@ -1228,6 +1242,7 @@
           ${[{ id: "", nom: "Toutes les boutiques" }, ...magActifs()].map(m => `<button class="ligne" role="radio" aria-checked="${m.id === magMsg}" data-bq="${esc(m.id)}"><span class="txt"><b>${esc(m.nom)}</b><span data-bqn="${esc(m.id)}">…</span></span>${m.id === magMsg ? S.coche(20, "#16C172") : ""}</button>`).join("")}
         </div>
         <div class="note-msg" style="margin-top:-6px">La boutique d’un client est celle de sa dernière visite.</div>` : ""}
+        ${toutesBq ? `<div class="plan-envoi bq-toutes">${ic("building-store", 16)}<span>L’e-mail part aux clients de <b>toutes les boutiques</b>. Pour une seule boutique, choisissez <button type="button" class="lien" id="m-vers-email">E-mail</button>.</span></div>` : ""}
         <div class="carte" style="display:flex;flex-direction:column;gap:12px">
           <label class="champ">${mail ? "Objet de l’e-mail" : "Titre"}<input id="m-t" maxlength="${maxT}" placeholder="Ce week-end chez nous" value="${esc(brouillonMsg.t)}"></label>
           <label class="champ">Message<textarea id="m-x" rows="${mail ? 5 : 3}" maxlength="${maxX}" placeholder="-20 % sur tous les cafés samedi et dimanche">${esc(brouillonMsg.x)}</textarea></label>
@@ -1250,6 +1265,7 @@
       </div>${nav("message")}</div>`;
     brancherAdmin(); brancherSeg();
     $$("#m-canal [data-c]").forEach(b => (b.onclick = () => { if (canalMsg === b.dataset.c) return; canalMsg = b.dataset.c; ecranMessage(true); }));
+    if ($("#m-vers-email")) $("#m-vers-email").onclick = () => { canalMsg = "email"; ecranMessage(true); };
     $$("#m-bq [data-bq]").forEach(b => (b.onclick = () => { if (magMsg === b.dataset.bq) return; magMsg = b.dataset.bq; ecranMessage(true); }));
     let prep = null, modele = "";
     const val = () => ({ t: $("#m-t").value.trim(), x: $("#m-x").value.trim() });
@@ -1282,7 +1298,7 @@
         const nb = { "": r.total || 0 }; r.boutiques.forEach(b => (nb[b.id] = b.n));
         $$("[data-bqn]").forEach(x => { const n = nb[x.dataset.bqn] || 0; x.textContent = x.dataset.bqn ? pl(n, "client") : `${pl(n, "client")}${r.sansBoutique ? ` · dont ${r.sansBoutique} sans boutique connue` : ""}`; });
       }
-      $("#m-nb").innerHTML = `${ic("mail", 18)}<span><b>${r.destinataires}</b> client${r.destinataires > 1 ? "s" : ""}${nomBq ? ` ${deBq(nomBq).startsWith("d’") ? "d’" : "de "}<b>${esc(nomBq)}</b>` : ""} recevront l’e-mail <span class="muted">(ils ont accepté vos offres)</span></span>`;
+      $("#m-nb").innerHTML = `${ic("mail", 18)}<span><b>${r.destinataires}</b> client${r.destinataires > 1 ? "s" : ""}${nomBq ? ` ${deBq(nomBq).startsWith("d’") ? "d’" : "de "}<b>${esc(nomBq)}</b>` : toutesBq ? " de <b>toutes les boutiques</b>" : ""} recevront l’e-mail <span class="muted">(ils ont accepté vos offres)</span></span>`;
       const pn = r.plan || { aujourdhui: Math.min(r.destinataires, r.restant), reste: Math.max(0, r.destinataires - r.restant), joursEnPlus: 0 };
       $("#m-lim").innerHTML = `E-mails restants aujourd’hui : <b>${r.restant}</b> sur ${r.limite} <span class="muted">(pour tous les commerces)</span>.`
         + (pn.reste ? `<div class="plan-envoi">${ic("calendar", 16)}<span>${pn.aujourdhui ? `Envoi réparti : <b>${pn.aujourdhui}</b> aujourd’hui, puis <b>${pn.reste}</b> à partir de demain à 10 h` : `Plus d’e-mail disponible aujourd’hui : cet envoi partira <b>demain à 10 h</b>`}${pn.joursEnPlus > 1 ? ` (sur ${pn.joursEnPlus} jours)` : ""}. Aucun client ne le reçoit deux fois.</span></div>` : "");
@@ -1320,7 +1336,7 @@
       if (mail && prep.limite <= 0) { $("#m-e").textContent = "Les e-mails promo sont arrêtés pour le moment. Contactez NFC WORK."; return; }
       const pn = mail && prep.plan ? prep.plan : { reste: 0 };
       const parts = [notif ? `${cartes.length} client${cartes.length > 1 ? "s" : ""} recevront la notification dans leur Wallet.` : "",
-        mail ? `${prep.destinataires} client${prep.destinataires > 1 ? "s" : ""}${nomBq ? " " + deBq(nomBq) : ""} recevront l’e-mail « ${t} »${pn.reste ? (pn.aujourdhui ? ` : ${pn.aujourdhui} aujourd’hui, ${pn.reste} à partir de demain à 10 h` : ` à partir de demain à 10 h (plus d’e-mail disponible aujourd’hui)`) : ""}.` : ""].filter(Boolean);
+        mail ? `${prep.destinataires} client${prep.destinataires > 1 ? "s" : ""}${nomBq ? " " + deBq(nomBq) : toutesBq ? " de toutes les boutiques" : ""} recevront l’e-mail « ${t} »${pn.reste ? (pn.aujourdhui ? ` : ${pn.aujourdhui} aujourd’hui, ${pn.reste} à partir de demain à 10 h` : ` à partir de demain à 10 h (plus d’e-mail disponible aujourd’hui)`) : ""}.` : ""].filter(Boolean);
       if (mail && prep.expediteur) parts.push(`Expéditeur : ${prep.expediteur.nom} <${prep.expediteur.email}>.`);
       if (!(await confirmer(nomBq ? `Envoyer aux clients ${deBq(nomBq)} ?` : "Envoyer à tous les clients ?", parts.join(" "), libGo()))) return;
       let code = "";

@@ -128,13 +128,15 @@ module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer,
 
   /* ---------- 🏬 boutique de chaque client (commerces en groupe avec magasins : Jeff de Bruges) ----------
      = magasin de sa DERNIÈRE visite ou de son dernier cadeau enregistré avec un magasin (fidCartes/{cid}.hist[].mag : kiffyVisite y met
-     le magasin de l'employé qui scanne, ou celui choisi sur le téléphone du gérant). Aucune visite en magasin → boutique inconnue :
+     le magasin de l'employé qui scanne, ou celui choisi sur le téléphone du gérant) ; sinon celui de la plaque scannée à l'inscription
+     (fidCartes/{cid}.magInscription, posé par kiffyCarteBoutique). Ni l'un ni l'autre → boutique inconnue :
      ce client ne reçoit que les envois « Toutes les boutiques ». Les autres commerces ne changent pas (pas de lecture en plus). */
   const avecBoutiques = p => GR.enGroupe(p) && GR.magasinsDe(p).length > 0;
   const boutiqueDe = (p, carte) => {
     const ids = new Set(GR.magasinsDe(p).map(m => m.id));
     for (const e of (carte && Array.isArray(carte.hist) ? carte.hist : [])) if (e && e.mag && ids.has(e.mag)) return e.mag;   // hist : le plus récent d'abord
-    return "";
+    // pas encore de visite en magasin : la boutique de la plaque scannée à l'inscription (kiffyCarteBoutique), si elle est connue
+    return carte && carte.magInscription && ids.has(carte.magInscription) ? carte.magInscription : "";
   };
   // boutique demandée par l'app : "" = toutes ; sinon un magasin ACTIF de ce commerce
   const boutiqueDemandee = (p, mag) => {
@@ -462,6 +464,25 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     return { ok: true, annules: n };
   });
 
+  /* ===== 3 quater) 🏬 boutique notée à l'inscription : la carte vient d'être créée depuis une plaque posée dans une boutique =====
+     Appelée par /f/ juste après « Créer ma carte » (lien de la plaque : /f/<commerce>?pl=KF-XXXX). Rien n'est cru sur parole :
+     la boutique vient de fidPlaques (côté serveur), la plaque doit être celle du commerce de la carte, la carte doit avoir moins de 15 minutes
+     et ne pas avoir déjà de boutique d'inscription. Sinon rien ne change (même fonctionnement qu'avant). */
+  const kiffyCarteBoutique = onCall({ ...opts, maxInstances: 5, timeoutSeconds: 20 }, async req => {
+    const d = req.data || {}, cid = String(d.cid || ""), code = String(d.plaque || "").toUpperCase();
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(cid) || !/^KF-[A-Z0-9]{4,8}$/.test(code)) return { ok: false };
+    const [pl, cs] = await db.getAll(db.doc("fidPlaques/" + code), db.doc("fidCartes/" + cid));
+    if (!pl.exists || !cs.exists) return { ok: false };
+    const mag = String(pl.data().magasin || ""), pid = pl.data().pid, c = cs.data();
+    if (!mag || !pid || c.pid !== pid || c.magInscription) return { ok: false };
+    const cree = c.createdAt && c.createdAt.toMillis ? c.createdAt.toMillis() : 0;
+    if (!cree || Date.now() - cree > 15 * 60 * 1000) return { ok: false };
+    const ps = await db.doc("fidProgrammes/" + pid).get();
+    if (!ps.exists || !avecBoutiques(ps.data()) || !GR.magasinActif(ps.data(), mag)) return { ok: false };
+    await cs.ref.update({ magInscription: mag });
+    return { ok: true };
+  });
+
   /* ===== 4) désinscription (page du site + désabonnement en un clic des messageries) ===== */
   const kiffyDesinscription = onRequest({ ...opts, maxInstances: 5, cors: true }, async (req, res) => {
     res.set("Cache-Control", "no-store");
@@ -504,5 +525,5 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     res.status(400).end();
   });
 
-  return { kiffyEmailPreparer, kiffyEmailTest, kiffyEmailEnvoyer, kiffyEmailSuite, kiffyEmailArreter, kiffyDesinscription, kiffyEmailImage };
+  return { kiffyEmailPreparer, kiffyEmailTest, kiffyEmailEnvoyer, kiffyEmailSuite, kiffyEmailArreter, kiffyCarteBoutique, kiffyDesinscription, kiffyEmailImage };
 };

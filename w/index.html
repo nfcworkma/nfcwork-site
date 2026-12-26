@@ -79,7 +79,7 @@ main { max-width: 480px; margin: 0 auto; min-height: 100vh; min-height: 100dvh; 
       if (p.actif === false) { etat(p.nom || "Carte de fidélité", "La carte de fidélité de ce commerce est momentanément indisponible. Réessayez plus tard."); return; }
       var col = /^#[0-9a-f]{6}$/i.test(p.couleur || "") ? p.couleur : "#16C172", encre = clair(col) ? "#0A0A0A" : "#FFFFFF";
       var deja = null; try { deja = localStorage.getItem("nfcwork-fid-" + pl.pid); } catch (e) {}
-      var lien = deja ? "/f/?c=" + encodeURIComponent(deja) : "/f/" + encodeURIComponent(p.court || pl.pid);
+      var lien = deja ? "/f/?c=" + encodeURIComponent(deja) : "/f/" + encodeURIComponent(p.court || pl.pid) + (pl.magasin ? "?pl=" + encodeURIComponent(code) : "");   // plaque posée dans une boutique : notée à l'inscription
       var logo = /^data:image\/(png|jpeg|webp);base64,/.test(p.logoData || "") ? '<img src="' + p.logoData + '" alt="">' : esc((String(p.nom || "?").trim()[0] || "?").toUpperCase());
       var obj = parseInt(p.objectif, 10) || 10, unite = p.unite || (p.type === "montant" ? "points" : "visites");
       document.title = (p.nom || "Carte de fidélité") + " · Kiffy";
