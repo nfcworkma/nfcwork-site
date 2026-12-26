@@ -17,7 +17,7 @@ module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer,
   const BREVO_API_KEY = defineSecret("BREVO_API_KEY");
   const BREVO_URL = defineString("BREVO_URL", { default: "https://api.brevo.com/v3" });
   const EMAIL_SITE = defineString("EMAIL_SITE", { default: "https://nfcwork.ma" });
-  const EXPEDITEUR = "promo@nfcwork.ma", LIMITE_DEFAUT = 300, TESTS_JOUR = 20;
+  const DOMAINE = "nfcwork.ma", LIMITE_DEFAUT = 300, TESTS_JOUR = 20;
   const EMU = process.env.FUNCTIONS_EMULATOR === "true";
   const fonctions = () => EMU ? `http://127.0.0.1:5001/${process.env.GCLOUD_PROJECT}/${REGION}` : `https://${REGION}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net`;
   const QUOTA = db.doc("kiffyAdmin/emailsJour"), REGLAGE = db.doc("kiffyAdmin/emails");
@@ -45,6 +45,51 @@ module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer,
   // logo du commerce servi par le serveur (Gmail bloque les images « data: » enregistrées dans la fiche)
   const logoBrut = p => { for (const v of [p.logoPng, p.logoData]) { const m = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(String(v || "")); if (m) return { type: m[1], data: Buffer.from(m[2], "base64") }; } return null; };
   const logoUrl = (pid, p) => { const b = logoBrut(p); if (b) return `${fonctions()}/kiffyEmailImage?l=${encodeURIComponent(pid)}&v=${h(b.data).slice(0, 12)}`; return /^https:\/\//.test(p.logo || "") ? p.logo : ""; };
+
+  /* ---------- 📮 expéditeur propre à chaque commerce : <adresse>@nfcwork.ma (domaine authentifié chez Brevo) ----------
+     fidProgrammes.emailExpediteur (admin seulement, comme toute la fiche) ; vide → créée ici depuis le nom, sans accents ni espaces.
+     Jamais en double : kiffyAdmin/exp-<adresse> { cle } réserve l'adresse (même réservation dans l'admin NFC WORK).
+     Un groupe (Jeff de Bruges Rabat + Kénitra) partage la même adresse et le nom du groupe. */
+  const RESERVEES = new Set(["promo", "contact", "admin", "administrateur", "info", "infos", "support", "aide", "help", "hello", "bonjour", "noreply", "nepasrepondre",
+    "postmaster", "abuse", "hostmaster", "webmaster", "mailerdaemon", "root", "security", "securite", "dmarc", "bounce", "bounces", "nfcwork", "kiffy", "facture", "factures",
+    "facturation", "compta", "comptabilite", "commercial", "vente", "ventes", "rh", "jobs", "recrutement", "test", "tests", "demo", "wallet", "apple", "google", "brevo"]);
+  const LOCAL_OK = /^(?!.*\.\.)[a-z0-9](?:[a-z0-9.-]{1,38}[a-z0-9])$/;
+  const versLocal = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 30);
+  const cleExp = (pid, p) => p.groupe && typeof p.groupe === "object" && p.groupe.id ? "g:" + String(p.groupe.id) : "p:" + pid;
+  const nomExp = p => (propre(p.nomExpediteur, 70) || (p.groupe && p.groupe.id && propre(p.groupe.nom, 70)) || propre(p.nom, 70) || "Kiffy").replace(/\n/g, " ");
+  const localActuel = p => { const m = /^([^@]+)@nfcwork\.ma$/.exec(normMail(p.emailExpediteur)); return m && LOCAL_OK.test(m[1]) && !RESERVEES.has(m[1]) ? m[1] : ""; };
+  async function expediteurDe(pid, p, ref) {
+    const cle = cleExp(pid, p), nom = nomExp(p);
+    // prendre (ou confirmer) une adresse : libre → réservée pour ce commerce / ce groupe ; déjà à lui → gardée ; à un autre → refusée
+    const prendre = (local, ecrire) => db.runTransaction(async t => {
+      const r = db.doc("kiffyAdmin/exp-" + local), x = await t.get(r);
+      if (x.exists && x.data().cle !== cle) return false;
+      if (!x.exists) t.create(r, { cle, pid, nom, le: Timestamp.now() });
+      if (ecrire) t.update(ref, { emailExpediteur: `${local}@${DOMAINE}` });
+      return true;
+    });
+    const deja = localActuel(p);
+    if (deja) {
+      if (!(await prendre(deja, false))) throw new HttpsError("failed-precondition", `L’adresse d’envoi ${deja}@${DOMAINE} est déjà celle d’un autre commerce. NFC WORK doit la changer dans l’admin.`);
+      return { email: `${deja}@${DOMAINE}`, nom };
+    }
+    // 👥 groupe : l'adresse déjà choisie pour une autre ville
+    let base = "";
+    if (cle.startsWith("g:")) (await db.collection("fidProgrammes").where("groupe.id", "==", cle.slice(2)).get()).docs
+      .forEach(d => { if (!base && d.id !== pid) base = localActuel(d.data()); });
+    const essais = base ? [base] : [];
+    if (!base) {
+      let b = versLocal(nom);
+      if (b.length < 3 || RESERVEES.has(b)) b = versLocal(pid.replace(/-[a-z0-9]{4}$/, ""));   // nom en arabe, trop court ou réservé
+      if (b.length < 3 || RESERVEES.has(b)) b = "commerce";
+      for (let i = 1; i <= 30; i++) essais.push(i === 1 && !RESERVEES.has(b) ? b : b.slice(0, 28) + i);
+    }
+    for (const local of essais) if (LOCAL_OK.test(local) && await prendre(local, true)) return { email: `${local}@${DOMAINE}`, nom };
+    throw new HttpsError("failed-precondition", "Impossible de créer l’adresse d’envoi de ce commerce. Contactez NFC WORK.");
+  }
+  // Brevo refuse l'expéditeur (adresse pas ajoutée ou pas vérifiée) : message clair, et l'envoi s'arrête tout de suite
+  const expRefuse = r => !r.ok && [400, 403].includes(r.status) && /sender|exp[ée]diteur/i.test(String((r.data && (r.data.message || r.data.code)) || ""));
+  const msgExpRefuse = exp => `Brevo refuse l’adresse d’envoi ${exp.email}. NFC WORK doit l’ajouter dans Brevo (Expéditeurs). Rien n’a été envoyé.`;
 
   /* ---------- appel à Brevo (clé jamais journalisée) ---------- */
   async function brevo(chemin, opts = {}) {
@@ -189,9 +234,9 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     throw new HttpsError("permission-denied", n >= 5 ? "Trop d’essais. Réessayez dans 15 minutes." : "Code du gérant incorrect.");
   }
 
-  const corpsBrevo = ({ p, pid, a, objet, html, texte, unClic, tags }) => ({
-    sender: { name: String(p.nom || "Kiffy").slice(0, 70), email: EXPEDITEUR }, to: [{ email: a }],
-    replyTo: { email: reponseDe(p), name: String(p.nom || "").slice(0, 70) }, subject: objet, htmlContent: html, textContent: texte,
+  const corpsBrevo = ({ p, exp, a, objet, html, texte, unClic, tags }) => ({
+    sender: { name: exp.nom.slice(0, 70), email: exp.email }, to: [{ email: a }],
+    replyTo: { email: reponseDe(p), name: exp.nom.slice(0, 70) }, subject: objet, htmlContent: html, textContent: texte,
     headers: { "List-Unsubscribe": `<${unClic}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }, tags: ["kiffy-promo", ...tags].map(t => String(t).slice(0, 50))
   });
 
@@ -202,17 +247,17 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     const d = req.data || {}, { ref, p } = await kiffyCommerce(req.auth, d.pid), pid = ref.id;
     await syncBloques().catch(e => console.log("brevo sync", e.message));
     const L = await destinataires(pid), q = await etatQuota(), couleur = couleurDe(p);
-    const { html } = modeleEmail({ nom: String(p.nom || ""), couleur, logo: logoUrl(pid, p), objet: propre(d.objet, 90).replace(/\n/g, " ") || "Objet de l’e-mail",
+    const { html } = modeleEmail({ nom: nomExp(p), couleur, logo: logoUrl(pid, p), objet: propre(d.objet, 90).replace(/\n/g, " ") || "Objet de l’e-mail",
       message: propre(d.message, 2000) || "Votre message apparaîtra ici.", image: d.avecImage ? "__IMAGE__" : "", prenom: "Prénom", carte: "#", desinscription: "#" });
-    let bloque = ""; try { verifierCommerce(p); } catch (e) { bloque = e.message; }
-    return { destinataires: L.length, ...q, expediteur: { nom: String(p.nom || ""), email: EXPEDITEUR }, reponse: reponseDe(p), test: mailDe(req.auth), html, bloque };
+    let bloque = "", exp = null; try { verifierCommerce(p); exp = await expediteurDe(pid, p, ref); } catch (e) { bloque = e.message; }
+    return { destinataires: L.length, ...q, expediteur: exp, reponse: reponseDe(p), test: mailDe(req.auth), html, bloque };
   });
 
   /* ===== 2) « M'envoyer un test » : à l'adresse du compte connecté seulement ===== */
   const kiffyEmailTest = onCall({ ...opts, secrets, maxInstances: 5, timeoutSeconds: 60 }, async req => {
     const d = req.data || {}, { ref, p } = await kiffyCommerce(req.auth, d.pid), pid = ref.id;
     verifierCommerce(p);
-    const { objet, message } = contenu(d), a = mailDe(req.auth);
+    const { objet, message } = contenu(d), a = mailDe(req.auth), exp = await expediteurDe(pid, p, ref);
     if (!MAIL_OK.test(a)) throw new HttpsError("failed-precondition", "Adresse du compte invalide.");
     const tref = db.doc(`kiffyServeur/tests-${pid}`), j = jourMaroc();
     await db.runTransaction(async t => {
@@ -223,14 +268,15 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
       t.set(tref, { jour: j, n: nt + 1 }); t.set(QUOTA, { jour: j, envoyes: deja + 1, maj: Timestamp.now() });
     });
     const image = await enregistrerImage(d.image), lien = await lienDesinscription(pid, "test");
-    const { html, texte } = modeleEmail({ nom: String(p.nom || ""), couleur: couleurDe(p), logo: logoUrl(pid, p), objet, message, image, prenom: "Prénom", carte: `${EMAIL_SITE.value()}/f/?p=${encodeURIComponent(pid)}`, desinscription: lien.page });
-    const r = await brevo("/smtp/email", { method: "POST", body: corpsBrevo({ p, pid, a, objet: "[Test] " + objet, html, texte, unClic: lien.unClic, tags: [pid, "test"] }) });
+    const { html, texte } = modeleEmail({ nom: exp.nom, couleur: couleurDe(p), logo: logoUrl(pid, p), objet, message, image, prenom: "Prénom", carte: `${EMAIL_SITE.value()}/f/?p=${encodeURIComponent(pid)}`, desinscription: lien.page });
+    const r = await brevo("/smtp/email", { method: "POST", body: corpsBrevo({ p, exp, a, objet: "[Test] " + objet, html, texte, unClic: lien.unClic, tags: [pid, "test"] }) });
     if (!r.ok) {
       await QUOTA.update({ envoyes: FieldValue.increment(-1) }).catch(() => {});
-      console.log("brevo test : statut", r.status, r.data && r.data.code);
+      console.log("brevo test : statut", r.status, r.data && r.data.code, exp.email);
+      if (expRefuse(r)) throw new HttpsError("failed-precondition", msgExpRefuse(exp).replace("Rien n’a été envoyé.", "Le test n’est pas parti."));
       throw new HttpsError("unavailable", r.status === 401 ? "Le service d’e-mail n’est pas encore branché (clé API)." : "Le test n’est pas parti. Réessayez.");
     }
-    return { ok: true, a };
+    return { ok: true, a, de: exp };
   });
 
   /* ===== 3) l'envoi : code du gérant, une seule fois, limite réservée avant ===== */
@@ -242,10 +288,10 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     const eref = db.doc("kiffyEnvois/" + envoiId), deja = await eref.get();
     if (deja.exists) { const x = deja.data(); if (x.pid !== pid) throw new HttpsError("permission-denied", "Envoi invalide."); return { deja: true, statut: x.statut, prevus: x.prevus || 0, envoyes: x.envoyes || 0, echecs: x.echecs || 0 }; }
     if (!estAdmin) await verifierCode(pid, p, d.code);
-    const { objet, message } = contenu(d), empreinte = h(objet + "\n" + message);
+    const { objet, message } = contenu(d), empreinte = h(objet + "\n" + message), exp = await expediteurDe(pid, p, ref);
     // même message déjà envoyé il y a moins de 10 minutes (page rechargée, deuxième téléphone…) → refusé
     const recents = await db.collection("kiffyEnvois").where("pid", "==", pid).where("empreinte", "==", empreinte).get();
-    if (recents.docs.some(x => Date.now() - ((x.data().cree && x.data().cree.toMillis()) || 0) < 10 * 60 * 1000)) throw new HttpsError("already-exists", "Ce message vient déjà d’être envoyé.");
+    if (recents.docs.some(x => x.data().statut !== "refusé" && Date.now() - ((x.data().cree && x.data().cree.toMillis()) || 0) < 10 * 60 * 1000)) throw new HttpsError("already-exists", "Ce message vient déjà d’être envoyé.");
     await syncBloques().catch(e => console.log("brevo sync", e.message));
     const L = await destinataires(pid);
     if (!L.length) throw new HttpsError("failed-precondition", "Aucun client n’a accepté de recevoir vos offres par e-mail pour le moment.");
@@ -257,28 +303,36 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
       const lim = limiteDe(ls), utilises = qs.exists && qs.data().jour === j ? qs.data().envoyes || 0 : 0;
       if (utilises + L.length > lim) throw new HttpsError("resource-exhausted", `Limite du jour atteinte : il reste ${pluriel(Math.max(0, lim - utilises), "e-mail")} aujourd’hui pour tous les commerces, et cet envoi en demande ${L.length}. Rien n’a été envoyé. Réessayez demain.`);
       t.set(QUOTA, { jour: j, envoyes: utilises + L.length, maj: Timestamp.now() });
-      t.create(eref, { pid, commerce: String(p.nom || "").slice(0, 60), qui, objet, empreinte, image: image ? 1 : 0, prevus: L.length, envoyes: 0, echecs: 0, statut: "en cours", cree: Timestamp.now() });
+      t.create(eref, { pid, commerce: String(p.nom || "").slice(0, 60), de: exp.email, qui, objet, empreinte, image: image ? 1 : 0, prevus: L.length, envoyes: 0, echecs: 0, statut: "en cours", cree: Timestamp.now() });
       return {};
     });
     if (res.deja) return { deja: true, statut: res.deja.statut, prevus: res.deja.prevus || 0, envoyes: res.deja.envoyes || 0, echecs: res.deja.echecs || 0 };
-    const nom = String(p.nom || ""), couleur = couleurDe(p), logo = logoUrl(pid, p);
-    let ok = 0, ko = 0, i = 0;
-    const travail = async () => {
-      while (i < L.length) {
-        const x = L[i++];
-        try {
-          const lien = await lienDesinscription(pid, x.cid);
-          const { html, texte } = modeleEmail({ nom, couleur, logo, objet, message, image, prenom: x.prenom, carte: `${EMAIL_SITE.value()}/f/?c=${x.cid}`, desinscription: lien.page });
-          const r = await brevo("/smtp/email", { method: "POST", body: corpsBrevo({ p, pid, a: x.email, objet, html, texte, unClic: lien.unClic, tags: [pid] }) });
-          if (r.ok) ok++; else { ko++; console.log("brevo envoi : statut", r.status, r.data && r.data.code); }
-        } catch (e) { ko++; console.log("brevo envoi", e.message); }
-      }
+    const nom = exp.nom, couleur = couleurDe(p), logo = logoUrl(pid, p);
+    let ok = 0, ko = 0, i = 0, refus = false;
+    const un = async x => {
+      try {
+        const lien = await lienDesinscription(pid, x.cid);
+        const { html, texte } = modeleEmail({ nom, couleur, logo, objet, message, image, prenom: x.prenom, carte: `${EMAIL_SITE.value()}/f/?c=${x.cid}`, desinscription: lien.page });
+        const r = await brevo("/smtp/email", { method: "POST", body: corpsBrevo({ p, exp, a: x.email, objet, html, texte, unClic: lien.unClic, tags: [pid] }) });
+        if (r.ok) ok++; else { ko++; if (expRefuse(r)) refus = true; console.log("brevo envoi : statut", r.status, r.data && r.data.code, exp.email); }
+      } catch (e) { ko++; console.log("brevo envoi", e.message); }
     };
-    await Promise.all(Array.from({ length: Math.min(8, L.length) }, travail));
+    // le premier e-mail seul : si Brevo refuse l'adresse d'envoi, on s'arrête avant d'écrire aux autres clients
+    await un(L[i++]);
+    const travail = async () => { while (i < L.length && !refus) await un(L[i++]); };
+    if (!refus) await Promise.all(Array.from({ length: Math.min(8, L.length - 1) }, travail));
+    if (refus) {
+      const nonParti = L.length - ok;   // échecs + jamais tentés : rendus à la limite du jour
+      await db.runTransaction(async t => { const qs = await t.get(QUOTA); if (qs.exists && qs.data().jour === j) t.update(QUOTA, { envoyes: Math.max(0, (qs.data().envoyes || 0) - nonParti) }); }).catch(() => {});
+      await eref.update({ envoyes: ok, echecs: L.length - ok, statut: ok ? "fini" : "refusé", fini: Timestamp.now() });
+      await journal({ role: estAdmin ? "admin" : "gerant", qui, action: "email", pid, commerce: String(p.nom || ""), detail: `E-mail « ${objet} » : adresse d’envoi ${exp.email} refusée par Brevo, ${ok} envoyé${ok > 1 ? "s" : ""}` });
+      if (!ok) throw new HttpsError("failed-precondition", msgExpRefuse(exp));
+      return { prevus: L.length, envoyes: ok, echecs: L.length - ok, de: exp.email };
+    }
     if (ko) await db.runTransaction(async t => { const qs = await t.get(QUOTA); if (qs.exists && qs.data().jour === j) t.update(QUOTA, { envoyes: Math.max(0, (qs.data().envoyes || 0) - ko) }); }).catch(() => {});   // les échecs ne comptent pas
     await eref.update({ envoyes: ok, echecs: ko, statut: "fini", fini: Timestamp.now() });
-    await journal({ role: estAdmin ? "admin" : "gerant", qui, action: "email", pid, commerce: nom, detail: `E-mail « ${objet} » : ${ok} envoyé${ok > 1 ? "s" : ""}, ${ko} échec${ko > 1 ? "s" : ""}` });
-    return { prevus: L.length, envoyes: ok, echecs: ko };
+    await journal({ role: estAdmin ? "admin" : "gerant", qui, action: "email", pid, commerce: String(p.nom || ""), detail: `E-mail « ${objet} » : ${ok} envoyé${ok > 1 ? "s" : ""}, ${ko} échec${ko > 1 ? "s" : ""}` });
+    return { prevus: L.length, envoyes: ok, echecs: ko, de: exp.email };
   });
 
   /* ===== 4) désinscription (page du site + désabonnement en un clic des messageries) ===== */
@@ -291,7 +345,7 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     const p = s.data(), test = v.cid === "test";
     const fiche = test ? null : await db.doc("fidClients/" + v.cid).get(), f = fiche && fiche.exists && fiche.data().pid === v.pid ? fiche.data() : null, m = f ? normMail(f.email) : "";
     const dref = m ? db.doc(`kiffyDesinscrits/${v.pid}__${h(m)}`) : null;
-    if (req.method === "GET") return res.json({ ok: true, nom: String(p.nom || ""), couleur: couleurDe(p), logo: logoUrl(v.pid, p), test, deja: !!(dref && (await dref.get()).exists) });
+    if (req.method === "GET") return res.json({ ok: true, nom: nomExp(p), couleur: couleurDe(p), logo: logoUrl(v.pid, p), test, deja: !!(dref && (await dref.get()).exists) });
     if (req.method !== "POST") return res.status(405).json({ ok: false });
     if (dref) {
       await dref.set({ pid: v.pid, cid: v.cid, le: Timestamp.now() });
@@ -302,7 +356,7 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
       await b.commit();
       await journal({ role: "systeme", action: "desinscription", pid: v.pid, commerce: String(p.nom || ""), detail: "Un client s’est désinscrit des e-mails" });
     }
-    return res.json({ ok: true, nom: String(p.nom || ""), test });
+    return res.json({ ok: true, nom: nomExp(p), test });
   });
 
   /* ===== 5) images des e-mails (logo du commerce, image de la promo) ===== */
