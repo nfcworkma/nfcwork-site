@@ -1141,9 +1141,15 @@
 
   /* ================= MESSAGE À TOUS ================= */
   // 👥 groupe / magasins : onglet « Équipe » (messages des employés à la Propriétaire) à côté du message Wallet aux clients
-  let ongletMsg = "equipe";
-  const segMessages = actif => avecMagasins() ? `<div class="seg-msg" role="tablist"><button role="tab" data-om="equipe" aria-selected="${actif === "equipe"}">Équipe${msgNonLus ? `<i class="nb">${msgNonLus}</i>` : ""}</button><button role="tab" data-om="clients" aria-selected="${actif === "clients"}">Clients</button></div>` : "";
-  const brancherSeg = () => $$("[data-om]").forEach(b => (b.onclick = () => { ongletMsg = b.dataset.om; ecranMessage(true); }));
+  // « Clients » d'abord : Messages s'ouvre toujours sur Clients (Notification), « Équipe » seulement si on touche l'onglet
+  let ongletMsg = "clients";
+  const segMessages = actif => avecMagasins() ? `<div class="seg-msg" role="tablist"><button role="tab" data-om="clients" aria-selected="${actif === "clients"}">Clients</button><button role="tab" data-om="equipe" aria-selected="${actif === "equipe"}">Équipe${msgNonLus ? `<i class="nb">${msgNonLus}</i>` : ""}</button></div>` : "";
+  const brancherSeg = () => {
+    $$("[data-om]").forEach(b => (b.onclick = () => { ongletMsg = b.dataset.om; ecranMessage(true); }));
+    // « Messages » (barre du bas) touché alors qu'on est déjà dans Messages : retour sur Clients + Notification
+    const m = $('.nav-bas a[href="#/message"]');
+    if (m) m.onclick = e => { e.preventDefault(); ongletMsg = "clients"; canalMsg = "notif"; ecranMessage(true); };
+  };
   let nonLusT = 0;
   function majNonLus() {
     clearTimeout(nonLusT);
@@ -1197,6 +1203,7 @@
   const idEnvoi = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 
   async function ecranMessage(deja) {
+    if (!deja) { ongletMsg = "clients"; canalMsg = "notif"; }   // chaque ouverture de Messages : Clients + Notification
     if (!deja && !(await pinGerant())) return aller("#/accueil");
     if (avecMagasins() && ongletMsg === "equipe") return ecranMessagesEquipe();
     const bloque = P.kiffy && P.kiffy.promo === false, pid = P.id;
