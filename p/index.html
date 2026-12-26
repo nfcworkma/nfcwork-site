@@ -501,8 +501,18 @@ body.fond-jeff{--j-choc:#2A1410;--j-clair:#F7F1EC;--j-blanc:#FFFCF9;--j-trait:#E
     const mags = lieux.map(L => { const m = L.maps ? url(L.maps) : "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(L.adresse);
       return jrow(m, "pin", beau(L.nom) || T("Adresse", "العنوان"), L.adresse || T("Voir la localisation", "شوف الموقع")); }).join("");
     const heures = parLieu ? lieux.map(L => horairesJ(L.horaires, beau(L.nom))).join("") : horairesJ(P.horaires);
+    // page commune Rabat – Kénitra : un Instagram par ville, lu dans l'Espace (etabInfos[<établissement>].instagram) ;
+    // Rabat vide → Instagram principal ; Kénitra vide → pas de ligne. Les profils employés gardent leur Instagram (celui de leur établissement).
+    const insta = [];
+    if (slug === "jeff-de-bruges" && !EMP && P.etabInfos) {
+      const cles = Object.keys(P.etabInfos), ken = cles.find(k => /kenitra/.test(sansAcc(k))), rab = cles.find(k => /rabat/.test(sansAcc(k))) || cles.find(k => k !== ken);
+      const ig = k => k ? String((P.etabInfos[k] || {}).instagram || "").trim() : "";
+      const r = ig(rab) || String(P.instagram || "").trim(), k = ig(ken);
+      if (r) insta.push(jrow(handle(r, "https://instagram.com/"), "insta", T("Instagram Rabat", "Instagram الرباط"), pseudo(r)));
+      if (k) insta.push(jrow(handle(k, "https://instagram.com/"), "insta", T("Instagram Kénitra", "Instagram القنيطرة"), pseudo(k)));
+    } else if (P.instagram) insta.push(jrow(handle(P.instagram, "https://instagram.com/"), "insta", "Instagram", pseudo(P.instagram)));
     const res = [
-      P.instagram && jrow(handle(P.instagram, "https://instagram.com/"), "insta", "Instagram", pseudo(P.instagram)),
+      ...insta,
       P.facebook && jrow(handle(P.facebook, "https://facebook.com/"), "fb", "Facebook", pseudo(P.facebook)),
       P.tiktok && jrow(handle(P.tiktok, "https://tiktok.com/@"), "tiktok", "TikTok", /^https?:/i.test(P.tiktok) ? (joli(P.tiktok).match(/@[^/]+/) || [joli(P.tiktok)])[0] : pseudo(P.tiktok)),
       P.linkedin && jrow(handle(P.linkedin, "https://linkedin.com/in/"), "in", "LinkedIn", pseudo(P.linkedin)),
