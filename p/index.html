@@ -150,6 +150,94 @@ a:active,button:active{transform:scale(.98)}
 .tmi .tav{width:66px;height:66px;border-radius:50%;overflow:hidden;background:#fff;border:2px solid var(--accent);flex:none}
 .tmi .tav img{width:100%;height:100%;object-fit:cover;display:block}.tmi .tav.contain img{object-fit:contain;padding:7px}
 .tmi b{font-size:13.5px;font-weight:600;line-height:1.25;word-break:break-word}.tmi small{font-size:12px;color:var(--muted);line-height:1.3}
+/* ===== Jeff de Bruges (Rabat, Kénitra) : même style que la carte fidélité f/ (.fond-jeff) — seulement ces pages =====
+   repères : espace 12 px entre blocs, 28 px avant une section ; arrondis 20 (blocs) / 14 (boutons) ; une seule ombre ; textes 26 / 17 / 15 / 13 */
+body.fond-jeff{--j-choc:#2A1410;--j-clair:#F7F1EC;--j-blanc:#FFFCF9;--j-trait:#E9DED6;--j-gris:#7A645B;--j-turq:#5FBFC2;--j-turq-f:#237A7E;--j-creme:#FFF8F2;
+  --j-creme2:rgb(255 236 222/.78);--j-r:20px;--j-rb:14px;--j-ombre:0 18px 40px -24px rgb(0 0 0/.8);background:var(--j-choc);color-scheme:dark;-webkit-font-smoothing:antialiased}
+.fond-jeff .glow{display:none}
+.fond-jeff .wrap{padding-top:0}
+/* photo en haut, fondu vers le chocolat ; logo NFC WORK sur une pastille pour rester lisible */
+.fond-jeff .fond-haut{position:relative;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);height:clamp(200px,58vw,320px);overflow:hidden;background:var(--j-choc)}
+.fond-jeff .fond-haut img{display:block;width:100%;height:100%;object-fit:cover;object-position:49% 31%}
+.fond-jeff .fond-haut::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(to bottom,rgb(42 20 16/.5) 0%,rgb(42 20 16/0) 24%,rgb(42 20 16/0) 50%,rgb(42 20 16/.45) 70%,rgb(42 20 16/.85) 87%,#2A1410 100%)}
+.fond-jeff .fond-haut .brand{position:absolute;z-index:1;top:max(14px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:8px 13px;border-radius:99px;
+  background:rgb(42 20 16/.6);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 0 0 1px rgb(255 248 242/.16)}
+.fond-jeff .fond-haut .brand img{display:block;height:16px;width:auto}
+/* identité */
+.jid{text-align:center}
+.fond-jeff .av{position:relative;z-index:1;width:120px;height:120px;margin:-78px auto 14px;background:linear-gradient(140deg,#9BDEE0,var(--j-turq));box-shadow:0 18px 40px -14px rgb(0 0 0/.85)}
+.fond-jeff .av img,.fond-jeff .av>div{border-color:var(--j-choc)}
+.fond-jeff .av.emp .bdg{width:40px;height:40px;border-color:var(--j-choc)}
+.fond-jeff h1{color:var(--j-creme);font-size:26px;line-height:1.15;letter-spacing:-.4px;text-wrap:balance;overflow-wrap:anywhere}
+.fond-jeff .co{color:var(--j-turq);font-size:15px;font-weight:600;letter-spacing:0;margin-top:6px}
+.fond-jeff .loc{display:inline-flex;align-items:center;gap:5px;color:var(--j-creme2);font-size:13px;margin-top:6px}
+.fond-jeff .loc svg{width:15px;height:15px;flex:none}
+.fond-jeff .pills{margin:14px 0 0}
+.fond-jeff .pill{font-size:13px;padding:5px 12px;background:rgb(255 248 242/.1);border-color:rgb(255 248 242/.18);color:var(--j-creme)}
+.fond-jeff .bio{color:var(--j-creme2);font-size:13px;line-height:1.55;margin-top:10px;text-wrap:balance}
+/* blocs clairs, texte chocolat ; turquoise foncé pour icônes et textes sur le clair (contraste lisible) */
+.fond-jeff :is(.q,.row,.card,.main.ghost,.jlist){--fg:#2A1410;--muted:#7A645B;--line:#E9DED6;--surf:#F7F1EC;--surf2:#EFE5DD;--bg:#FFFCF9;--accent:#237A7E;--accent2:#237A7E;
+  background:var(--j-clair);color:var(--j-choc);border-color:var(--j-trait)}
+.fond-jeff .quick{gap:10px;margin:20px 0 12px}
+.fond-jeff .q{border:0;border-radius:var(--j-r);padding:14px 0 12px;font-size:13px;font-weight:600;gap:6px;box-shadow:var(--j-ombre)}
+.fond-jeff .q svg{width:22px;height:22px}
+.jact{display:grid;gap:10px}
+.fond-jeff .main{min-height:52px;border-radius:var(--j-rb);font-size:15px;margin:0}
+.fond-jeff .main.ghost{border:0;box-shadow:var(--j-ombre)}
+.fond-jeff .main:not(.ghost){background:var(--j-turq);color:#1E0F0B;font-weight:700;box-shadow:0 12px 26px -12px rgb(95 191 194/.85)}
+/* bloc « Votre carte de fidélité » */
+.fond-jeff .fidj{padding:0;overflow:hidden;background:var(--j-blanc);border:0;border-radius:var(--j-r);margin:20px 0 0;box-shadow:0 24px 50px -24px rgb(0 0 0/.85)}
+.fidj picture{display:block}.fidj .fidj-img{display:block;width:100%;height:auto;aspect-ratio:1125/369;object-fit:cover}
+.fidj .fidj-in{padding:16px 18px 18px}
+.fidj h2{font-size:17px;font-weight:700;letter-spacing:-.2px;line-height:1.25;color:var(--j-choc)}
+.fidj p{color:var(--j-gris);font-size:13px;line-height:1.45;margin:3px 0 14px}
+.fidj .fidj-in{display:grid;gap:10px}.fidj .fidj-in>h2,.fidj .fidj-in>p{margin-bottom:-6px}.fidj .fidj-in>p{margin-bottom:4px}
+.fond-jeff .fidj .main.ghost{background:transparent;border:1.5px solid var(--j-choc);color:var(--j-choc);box-shadow:none}
+.fidj .villes{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:var(--j-rb);background:#F1E8E0}
+.fidj .villes button{border:0;background:none;min-height:38px;border-radius:10px;font:inherit;font-size:15px;color:var(--j-gris);cursor:pointer;transition:background .2s,color .2s}
+.fidj .villes button[aria-pressed=true]{background:#fff;color:var(--j-choc);font-weight:600;box-shadow:0 2px 8px rgb(42 20 16/.14)}
+/* sections : titre discret + liste groupée (lignes séparées par un trait fin) */
+.jbloc{margin-top:28px}
+.jsec{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:rgb(255 236 222/.62);margin:0 4px 10px}
+.fond-jeff .jlist{border-radius:var(--j-r);overflow:hidden;box-shadow:var(--j-ombre)}
+.ji{display:flex;align-items:center;gap:14px;padding:13px 16px;color:var(--j-choc);text-decoration:none;position:relative;min-height:60px;list-style:none;cursor:pointer}
+.ji::-webkit-details-marker{display:none}
+.jlist>.ji+.ji::before,.jlist>.ji+.jdet::before,.jlist>.jdet+.ji::before,.jlist>.jdet+.jdet::before{content:"";position:absolute;top:0;inset-inline:64px 0;border-top:1px solid var(--j-trait)}
+.jdet{position:relative}
+.ji .jic{flex:none;width:34px;height:34px;border-radius:10px;background:rgb(95 191 194/.2);color:var(--j-turq-f);display:grid;place-items:center}
+.ji .jic svg{width:18px;height:18px}
+.ji div{flex:1;min-width:0}
+.ji b{display:block;font-size:15px;font-weight:600;line-height:1.3}
+.ji span:not(.jic){display:block;font-size:13px;color:var(--j-gris);line-height:1.4;margin-top:1px;overflow-wrap:anywhere}
+.ji .ar{width:16px;height:16px;color:#B8A9A0;flex:none;transition:transform .2s}
+.jdet[open] .ar{transform:rotate(90deg)}
+.ji em{font-style:normal;font-weight:600;font-size:15px;white-space:nowrap}
+.jstat{cursor:default}
+.jsem{padding:0 16px 10px;padding-inline-start:64px}
+[dir=rtl] .ji .ar{transform:scaleX(-1)}[dir=rtl] .jdet[open] .ar{transform:rotate(90deg)}[dir=rtl] .jsec{letter-spacing:0}
+.jsem .hr{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--j-trait);font-size:13px}
+.jsem .hr span{color:var(--j-gris)}.jsem .hr b{font-weight:600}.jsem .hr.f b{color:#B4372B}.jsem .hr.today,.jsem .hr.today span{color:var(--j-turq-f);font-weight:700}
+/* équipe */
+.fond-jeff .jteam{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px;padding:12px 8px}
+.jtm{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;padding:8px 4px 6px;border-radius:var(--j-rb);color:var(--j-choc);text-decoration:none;min-width:0;transition:background .2s}
+.jtm:hover{background:rgb(42 20 16/.04)}
+.jtm .tav{width:64px;height:64px;border-radius:50%;overflow:hidden;background:#fff;box-shadow:0 0 0 2px var(--j-clair),0 0 0 4px var(--j-turq);margin-bottom:8px;flex:none}
+.jtm .tav img{width:100%;height:100%;object-fit:cover;display:block}.jtm .tav.contain img{object-fit:contain;padding:7px}
+.jtm b{font-size:13px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;text-wrap:balance}
+.jtm small{font-size:12px;color:var(--j-gris);line-height:1.3;overflow-wrap:anywhere;text-wrap:balance}.jtm small.mag{color:var(--j-turq-f)}
+/* photos, pied, messages */
+.fond-jeff .gal{margin:0;gap:8px}.fond-jeff .gal img{border-radius:var(--j-rb);box-shadow:var(--j-ombre);background:rgb(255 248 242/.06)}
+.fond-jeff .foot{padding-top:32px}
+.fond-jeff .foot,.fond-jeff .foot a,.fond-jeff .state{color:rgb(255 236 222/.72)}
+.fond-jeff .state b{color:var(--j-creme)}
+.fond-jeff .toast{background:var(--j-creme);color:var(--j-choc);font-weight:600;box-shadow:var(--j-ombre)}
+/* animations légères : apparition douce, une seule fois ; rien si l'appareil demande moins d'animations */
+.fond-jeff #app>*:not(.fond-haut){animation:jup .5s cubic-bezier(.2,.7,.2,1) both}
+.fond-jeff #app>:nth-child(3){animation-delay:.04s}.fond-jeff #app>:nth-child(4){animation-delay:.08s}.fond-jeff #app>:nth-child(5){animation-delay:.12s}.fond-jeff #app>:nth-child(n+6){animation-delay:.16s}
+.fond-jeff :is(.q,.main,.ji,.jtm){transition:transform .15s ease}
+@keyframes jup{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.fond-jeff #app>*{animation:none!important}}
 @media(min-width:860px){
   body.rdv-page .wrap{max-width:none;padding-left:0;padding-right:0}
   body.rdv-page .hero{min-height:min(60vh,520px)}
@@ -212,6 +300,8 @@ a:active,button:active{transform:scale(.98)}
     user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>',
     star: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
+    wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/><path d="M6 6l9-3 1.5 3"/></svg>',
+    share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
     ar: '<svg class="ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>'
   };
   const waNum = p => { let d = String(p || "").replace(/\D/g, ""); if (d.startsWith("00")) d = d.slice(2); if (d.startsWith("0")) d = "212" + d.slice(1); return d.length >= 9 ? d : ""; };
@@ -255,6 +345,13 @@ a:active,button:active{transform:scale(.98)}
     const n = parseInt(a.slice(1), 16), clair = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 170;
     r.setProperty("--accentfg", clair ? "#111" : "#fff");
     document.querySelector('meta[name="theme-color"]').content = t.bg;
+    const J = estJeff(); document.body.classList.toggle("fond-jeff", J);
+    if (J) {   // 🎀 chocolat + turquoise, comme la carte fidélité f/
+      r.setProperty("--bg", "#2A1410"); r.setProperty("--surf", "#F7F1EC"); r.setProperty("--surf2", "#EFE5DD"); r.setProperty("--line", "rgba(255,248,242,.16)");
+      r.setProperty("--fg", "#FFF8F2"); r.setProperty("--muted", "#E6D3C6");
+      r.setProperty("--accent", "#5FBFC2"); r.setProperty("--accent2", "#5FBFC2"); r.setProperty("--accentfg", "#1E0F0B"); r.setProperty("--glow", "rgba(95,191,194,.3)");
+      document.querySelector('meta[name="theme-color"]').content = "#2A1410";
+    }
     document.documentElement.dir = P.langue === "ar" ? "rtl" : "ltr"; document.documentElement.lang = P.langue === "ar" ? "ar" : "fr";
   }
   const T = (fr, ar) => (P && P.langue === "ar" ? ar : fr);
@@ -333,6 +430,119 @@ a:active,button:active{transform:scale(.98)}
     if (vcfPhoto) l.push("PHOTO;ENCODING=b;TYPE=JPEG:" + vcfPhoto);
     l.push("END:VCARD");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([l.map(plier).join("\r\n")], { type: "text/vcard" })); a.download = emp + ".vcf"; document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  // ---------- 🎀 Jeff de Bruges (Rabat, Kénitra) : photo en haut façon carte fidélité f/ + bloc « Votre carte de fidélité » — seulement ces pages ----------
+  const JEFF = { "jeff-de-bruges": 1, "jeff-de-bruges-kenitra": 1 };
+  const FID_JEFF = { rabat: "jeef-de-bruges-rabat", kenitra: "jeff-de-bruges-kenitra" };   // « jeef » : identifiant réel du programme de Rabat, ne pas corriger
+  const estJeff = () => !!JEFF[slug];
+  // ville de la carte : la page de Kénitra → Kénitra ; un employé → la ville de son magasin ; sinon Rabat
+  const villeJeff = () => slug === "jeff-de-bruges-kenitra" ? "kenitra" : EMP && /kenitra/.test(sansAcc([EMP.etablissement, EMP.ville, EMP.lieu].join(" "))) ? "kenitra" : "rabat";
+  const lienFid = (v, abs) => (abs ? "https://nfcwork.ma" : "") + "/f/?p=" + FID_JEFF[v];
+  const IMG_JEFF = "/assets/img/fonds/jeff-de-bruges";
+  const hautJeff = () => { const b = IMG_JEFF, t = "(max-width: 700px) 700px, 100vw";
+    return `<div class="fond-haut"><picture aria-hidden="true"><source type="image/webp" srcset="${b}-1400.webp 1400w, ${b}-2250.webp 2250w" sizes="${t}">
+      <img src="${b}-1400.jpg" srcset="${b}-1400.jpg 1400w, ${b}-2250.jpg 2250w" sizes="${t}" alt="" width="2250" height="738" decoding="async" fetchpriority="high"></picture>${brand}</div>`; };
+  function blocFidJeff() {
+    const v = villeJeff(), choix = slug === "jeff-de-bruges" && !EMP;   // la page commune Rabat – Kénitra : le client choisit sa ville
+    return `<section class="card fidj" aria-labelledby="fidj-t"><picture aria-hidden="true"><source type="image/webp" srcset="${IMG_JEFF}-carte.webp"><img class="fidj-img" src="${IMG_JEFF}-carte.jpg" alt="" width="1125" height="369" loading="lazy" decoding="async"></picture>
+      <div class="fidj-in"><h2 id="fidj-t">${T("Votre carte de fidélité", "كارطة الوفاء ديالك")}</h2><p>${T("Gratuite, dans Apple Wallet ou Google Wallet.", "فابور، فـ Apple Wallet ولا Google Wallet.")}</p>
+      ${choix ? `<div class="villes" role="group" aria-label="${T("Ville", "المدينة")}">${["rabat", "kenitra"].map(x => `<button type="button" data-ville="${x}" aria-pressed="${x === v}">${x === "rabat" ? T("Rabat", "الرباط") : T("Kénitra", "القنيطرة")}</button>`).join("")}</div>` : ""}
+      <a class="main" id="fidj-go" href="${lienFid(v)}">${I.wallet}${T("Obtenir ma carte", "خود الكارطة ديالي")}</a>
+      <button type="button" class="main ghost" id="fidj-pt">${I.share}${T("Partager la carte", "بارطاجي الكارطة")}</button></div></section>`;
+  }
+  function brancherFidJeff() {
+    const box = app.querySelector(".fidj"); if (!box) return;
+    let v = villeJeff(); const go = box.querySelector("#fidj-go"), vb = box.querySelectorAll("[data-ville]");
+    vb.forEach(b => (b.onclick = () => { v = b.dataset.ville; go.href = lienFid(v); vb.forEach(x => x.setAttribute("aria-pressed", String(x === b))); }));
+    // partage du téléphone (WhatsApp, SMS…) ; sinon le lien est copié
+    box.querySelector("#fidj-pt").onclick = async () => {
+      const lien = lienFid(v, true), text = T("Voici votre carte de fidélité Jeff de Bruges, gratuite : ", "ها كارطة الوفاء ديال Jeff de Bruges، فابور: ") + lien;
+      if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+      copier(lien, T("Lien copié", "تنسخ الرابط"));
+    };
+  }
+
+  // ---------- 🎀 profil Jeff de Bruges : même contenu, regroupé en listes (style unique : espaces, arrondis, ombres, tailles de texte) ----------
+  // MAJUSCULES saisies dans l'Espace → « Fatima Zahra Chabbakki », « Magasin Centre Ville » (affichage seulement ; les données et le contact enregistré ne changent pas)
+  const PETITS = /^(de|du|des|la|le|les|et|au|aux|en)$/;
+  const beau = s => String(s || "").trim().replace(/\s+/g, " ").split(" ").map((w, i) => /\p{Ll}/u.test(w) ? w
+    : (i && PETITS.test(w.toLowerCase())) ? w.toLocaleLowerCase("fr") : w.toLocaleLowerCase("fr").replace(/(^|[-'’])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase("fr"))).join(" ");
+  const joli = u => String(u || "").trim().replace(/^https?:\/\/(www\.)?/i, "").replace(/[?#].*$/, "").replace(/\/+$/, "");   // sans « https:// » ni suivi publicitaire
+  const pseudo = v => { v = String(v || "").trim(); return /^https?:/i.test(v) ? joli(v) : "@" + v.replace(/^@/, ""); };
+  const ICLK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  const jrow = (href, ic, b, s) => href ? `<a class="ji" href="${esc(href)}" ${/^https?:/.test(href) ? 'target="_blank" rel="noopener"' : ""}><span class="jic">${I[ic] || I.link}</span><div><b>${esc(b)}</b>${s ? `<span>${esc(s)}</span>` : ""}</div>${I.ar}</a>` : "";
+  const jsec = (titre, corps) => corps ? `<section class="jbloc"><h2 class="jsec">${esc(titre)}</h2><div class="jlist">${corps}</div></section>` : "";
+  function horairesJ(h, titre) {
+    h = h || {}; if (!aUnHoraire(h)) return "";
+    const ordre = [1, 2, 3, 4, 5, 6, 0], auj = new Date().getDay(), v = j => String(h[j] || "").trim();
+    const ferme = j => !v(j) || /ferm|مغلق|سد/i.test(v(j)), aff = j => ferme(j) ? T("Fermé", "مغلق") : v(j).replace(/\s*-\s*/g, " – ");
+    if (ordre.every(j => aff(j) === aff(1)))   // mêmes horaires toute la semaine : une seule ligne
+      return `<div class="ji jstat"><span class="jic">${ICLK}</span><div><b>${T("Tous les jours", "كل يوم")}</b>${titre ? `<span>${esc(titre)}</span>` : ""}</div><em>${esc(aff(1))}</em></div>`;
+    return `<details class="jdet"><summary class="ji"><span class="jic">${ICLK}</span><div><b>${T("Aujourd’hui", "اليوم")} · ${esc(aff(auj))}</b><span>${titre ? esc(titre) + " · " : ""}${T("Voir la semaine", "شوف الأسبوع")}</span></div>${I.ar}</summary>
+      <div class="jsem">${ordre.map(j => `<div class="hr${ferme(j) ? " f" : ""}${j === auj ? " today" : ""}"><span>${T(JOURS[j], JOURS_AR[j])}</span><b>${esc(aff(j))}</b></div>`).join("")}</div></details>`;
+  }
+  function equipeJeff() {
+    if (EMP || !P.equipeSurProfil) return "";
+    const l = (Array.isArray(P.employes) ? P.employes : []).filter(e => e && e.id && e.actif !== false);
+    if (!l.length) return "";
+    return `<section class="jbloc"><h2 class="jsec">${T("Notre équipe", "الفريق ديالنا")}</h2><div class="jlist jteam">${l.map(e => { const ph = e.photo || P.photo, mag = beau(e.lieu).replace(/^magasin\s+/i, "");
+      return `<a class="jtm" href="/p/${esc(slug)}/${esc(e.id)}"><span class="tav${e.photo ? "" : " contain"}">${ph ? `<img data-img="${esc(ph)}" alt="">` : ""}</span><b>${esc(beau(nomEmp(e)))}</b>${e.poste ? `<small>${esc(beau(e.poste))}</small>` : ""}${mag ? `<small class="mag">${esc(mag)}</small>` : ""}</a>`; }).join("")}</div></section>`;
+  }
+  function profilJeff() {
+    const wa = waNum(P.whatsapp || P.tel), tel = waNum(P.tel), quick = [];
+    if (tel) quick.push(`<a class="q" href="tel:+${tel}">${I.tel}${T("Appeler", "اتصال")}</a>`);
+    if (wa) quick.push(`<a class="q" href="https://wa.me/${wa}">${I.wa}WhatsApp</a>`);
+    if (P.email) quick.push(`<a class="q" href="mailto:${esc(P.email)}">${I.mail}E-mail</a>`);
+    const tags = String(P.metiers || "").split(/\n|·/).map(s => s.trim()).filter(Boolean);
+    const liens = (P.liens || []).filter(x => x && x.titre && x.url);
+    const lieux = (P.lieux && P.lieux.length ? P.lieux : (P.adresse || P.maps ? [{ nom: "", adresse: P.adresse, maps: P.maps }] : [])).filter(L => L && (L.adresse || L.maps));
+    const parLieu = lieux.some(L => aUnHoraire(L.horaires));
+    const mags = lieux.map(L => { const m = L.maps ? url(L.maps) : "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(L.adresse);
+      return jrow(m, "pin", beau(L.nom) || T("Adresse", "العنوان"), L.adresse || T("Voir la localisation", "شوف الموقع")); }).join("");
+    const heures = parLieu ? lieux.map(L => horairesJ(L.horaires, beau(L.nom))).join("") : horairesJ(P.horaires);
+    // page commune Rabat – Kénitra : un Instagram par ville, lu dans l'Espace (etabInfos[<établissement>].instagram) ;
+    // Rabat vide → Instagram principal ; Kénitra vide → pas de ligne. Les profils employés gardent leur Instagram (celui de leur établissement).
+    const insta = [];
+    if (slug === "jeff-de-bruges" && !EMP && P.etabInfos) {
+      const cles = Object.keys(P.etabInfos), ken = cles.find(k => /kenitra/.test(sansAcc(k))), rab = cles.find(k => /rabat/.test(sansAcc(k))) || cles.find(k => k !== ken);
+      const ig = k => k ? String((P.etabInfos[k] || {}).instagram || "").trim() : "";
+      const r = ig(rab) || String(P.instagram || "").trim(), k = ig(ken);
+      if (r) insta.push(jrow(handle(r, "https://instagram.com/"), "insta", T("Instagram Rabat", "Instagram الرباط"), pseudo(r)));
+      if (k) insta.push(jrow(handle(k, "https://instagram.com/"), "insta", T("Instagram Kénitra", "Instagram القنيطرة"), pseudo(k)));
+    } else if (P.instagram) insta.push(jrow(handle(P.instagram, "https://instagram.com/"), "insta", "Instagram", pseudo(P.instagram)));
+    const res = [
+      ...insta,
+      P.facebook && jrow(handle(P.facebook, "https://facebook.com/"), "fb", "Facebook", pseudo(P.facebook)),
+      P.tiktok && jrow(handle(P.tiktok, "https://tiktok.com/@"), "tiktok", "TikTok", /^https?:/i.test(P.tiktok) ? (joli(P.tiktok).match(/@[^/]+/) || [joli(P.tiktok)])[0] : pseudo(P.tiktok)),
+      P.linkedin && jrow(handle(P.linkedin, "https://linkedin.com/in/"), "in", "LinkedIn", pseudo(P.linkedin)),
+      P.youtube && jrow(handle(P.youtube, "https://youtube.com/@"), "yt", "YouTube", pseudo(P.youtube)),
+      P.snapchat && jrow(handle(P.snapchat, "https://snapchat.com/add/"), "snap", "Snapchat", pseudo(P.snapchat)),
+      P.site && jrow(url(P.site), "web", T("Site web", "الموقع"), joli(P.site).split("/")[0]),
+      ...liens.map(x => jrow(url(x.url), "link", x.titre, joli(x.url).split("/")[0])),
+      ...(P.docs || []).filter(d => d && (d.url || d.id)).map(d => d.id ? `<a class="ji" href="#" data-pdf="${esc(d.id)}"><span class="jic">${I.doc}</span><div><b>${esc(d.titre || T("Document (PDF)", "وثيقة PDF"))}</b><span>PDF</span></div>${I.ar}</a>` : jrow(url(d.url), "doc", d.titre || T("Document (PDF)", "وثيقة PDF"), "PDF"))
+    ].filter(Boolean).join("");
+    const coord = (tel ? jrow("tel:+" + tel, "tel", T("Téléphone", "الهاتف"), telFmt(P.tel)) : "") + (P.email ? jrow("mailto:" + P.email, "mail", "E-mail", P.email) : "");
+    const lieuEmp = EMP && (EMP.ville || EMP.lieu) ? beau(EMP.ville || EMP.lieu) : "";
+    app.innerHTML = `${hautJeff()}
+      <header class="jid"><div class="av${P.photoContain ? " contain" : ""}${EMP ? " emp" : ""}">${P.photo ? `<img data-img="${esc(P.photo)}" alt="">` : `<div>${esc((P.nom || "?").trim().charAt(0).toUpperCase())}</div>`}${EMP && EMP.photo && SOC.photo ? `<span class="bdg"><img data-img="${esc(SOC.photo)}" alt=""></span>` : ""}</div>
+        <h1>${esc(beau(P.nom))}</h1>${P.fonction || P.entreprise ? `<p class="co">${esc([beau(P.fonction), beau(P.entreprise)].filter(Boolean).join(" · "))}</p>` : ""}${lieuEmp ? `<p class="loc">${I.pin}${esc(lieuEmp)}</p>` : ""}
+        ${tags.length ? `<div class="pills">${tags.map(t => `<span class="pill">${esc(t)}</span>`).join("")}</div>` : ""}
+        ${P.bio ? `<p class="bio">${esc(P.bio)}</p>` : ""}</header>
+      ${quick.length ? `<div class="quick" style="--n:${quick.length}">${quick.join("")}</div>` : ""}
+      <div class="jact">${wa ? `<a class="main ghost" href="https://wa.me/${wa}?text=${encodeURIComponent(T("Bonjour, j’ai vu votre carte NFC WORK", "السلام، شفت الكارطة ديالك"))}" target="_blank" rel="noopener">${I.wa}${T("Écrire sur WhatsApp", "كتب فالواتساب")}</a>` : ""}
+        <button class="main ghost" id="vcf">${I.user}${T("Enregistrer le contact", "حفظ جهة الاتصال")}</button></div>
+      ${blocFidJeff()}
+      ${equipeJeff()}
+      ${jsec(lieux.length > 1 ? T("Nos magasins", "المحلات ديالنا") : T("Notre magasin", "المحل ديالنا"), mags)}
+      ${jsec(T("Horaires", "أوقات العمل"), heures)}
+      ${(P.galerie || []).length ? `<section class="jbloc"><h2 class="jsec">${T("En images", "بالصور")}</h2><div class="gal">${P.galerie.map(id => `<img data-img="${esc(id)}" alt="" loading="lazy">`).join("")}</div></section>` : ""}
+      ${jsec(T("Suivez-nous", "تابعونا"), res)}
+      ${jsec(T("Coordonnées", "المعلومات"), coord)}
+      ${pied()}`;
+    document.getElementById("vcf").onclick = EMP ? vcardEmploye : vcard;
+    if (EMP) photoVcf();
+    brancherFidJeff();
   }
 
   function profil() {
@@ -807,7 +1017,8 @@ a:active,button:active{transform:scale(.98)}
     if (!apercu && window.NFCW_VUE && !/^demo-/.test(slug)) NFCW_VUE("page", emp ? slug + "--" + emp : slug);
     document.title = (P.nom || "NFC WORK") + (P.fonction ? " · " + P.fonction : "");
     if (!apercu) majIcone();
-    ({ profil, avis, wifi, liens, rdv }[P.type] || profil)();
+    const vue = { profil, avis, wifi, liens, rdv }[P.type] || profil;
+    (vue === profil && estJeff() ? profilJeff : vue)();
     remplir();
     if (EMP && !apercu && window.parent === window && /^\/p\/?$/.test(location.pathname)) try { history.replaceState(null, "", "/p/" + slug + "/" + emp + location.hash); } catch (e) {}   // l'adresse courte, à partager
   }
