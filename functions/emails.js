@@ -7,11 +7,15 @@
    Un même envoi (envoiId) ne part qu'une fois : deux clics = un seul envoi.
    Clé API : secret BREVO_API_KEY (jamais dans le code, les réponses ni les journaux).
    Collections serveur seulement (fermées par les règles) : kiffyEnvois, kiffyEmailsBloques, kiffyDesinscrits, kiffyEmailMedia, kiffyServeur.
+   🏬 Boutiques (commerces en groupe avec magasins) : envoi à « Toutes les boutiques » ou à une seule. Si un envoi dépasse ce qui
+   reste aujourd'hui, il est réparti : le reste part les jours suivants à 10 h (kiffyEmailSuite), jamais deux fois au même client.
    ========================================================= */
 "use strict";
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret, defineString } = require("firebase-functions/params");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const crypto = require("node:crypto");
+const GR = require("./groupe");
 
 module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer, mailDe, REGION }) => {
   const BREVO_API_KEY = defineSecret("BREVO_API_KEY");
@@ -122,18 +126,54 @@ module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer,
     await ref.set({ sync: Date.now(), bloques: total }, { merge: true });
   }
 
+  /* ---------- 🏬 boutique de chaque client (commerces en groupe avec magasins : Jeff de Bruges) ----------
+     = magasin de sa DERNIÈRE visite ou de son dernier cadeau enregistré avec un magasin (fidCartes/{cid}.hist[].mag : kiffyVisite y met
+     le magasin de l'employé qui scanne, ou celui choisi sur le téléphone du gérant). Aucune visite en magasin → boutique inconnue :
+     ce client ne reçoit que les envois « Toutes les boutiques ». Les autres commerces ne changent pas (pas de lecture en plus). */
+  const avecBoutiques = p => GR.enGroupe(p) && GR.magasinsDe(p).length > 0;
+  const boutiqueDe = (p, carte) => {
+    const ids = new Set(GR.magasinsDe(p).map(m => m.id));
+    for (const e of (carte && Array.isArray(carte.hist) ? carte.hist : [])) if (e && e.mag && ids.has(e.mag)) return e.mag;   // hist : le plus récent d'abord
+    return "";
+  };
+  // boutique demandée par l'app : "" = toutes ; sinon un magasin ACTIF de ce commerce
+  const boutiqueDemandee = (p, mag) => {
+    const m = String(mag || "");
+    if (!m) return "";
+    if (!avecBoutiques(p) || !GR.magasinActif(p, m)) throw new HttpsError("invalid-argument", "Boutique inconnue.");
+    return m;
+  };
+
   // destinataires : clients de CE commerce, case cochée, adresse valide, ni désinscrits ni bloqués, une fois par adresse
-  async function destinataires(pid) {
+  // (+ leur boutique quand le commerce a des magasins)
+  async function destinataires(pid, p) {
     const q = await db.collection("fidClients").where("pid", "==", pid).where("offresEmail", "==", true).get();
     const vus = new Map();
     for (const d of q.docs) { const f = d.data(), m = normMail(f.email); if (MAIL_OK.test(m) && !vus.has(m)) vus.set(m, { cid: d.id, email: m, prenom: majuscule(f.prenom) }); }
-    const L = [...vus.values()], gardes = [];
+    const L = [...vus.values()], gardes = [], bq = !!(p && avecBoutiques(p));
     for (let i = 0; i < L.length; i += 150) {
-      const part = L.slice(i, i + 150), snaps = await db.getAll(...part.flatMap(x => [db.doc("kiffyEmailsBloques/" + h(x.email)), db.doc(`kiffyDesinscrits/${pid}__${h(x.email)}`)]));
-      part.forEach((x, k) => { if (!snaps[2 * k].exists && !snaps[2 * k + 1].exists) gardes.push(x); });
+      const part = L.slice(i, i + 150), n = bq ? 3 : 2;
+      const snaps = await db.getAll(...part.flatMap(x => [db.doc("kiffyEmailsBloques/" + h(x.email)), db.doc(`kiffyDesinscrits/${pid}__${h(x.email)}`), ...(bq ? [db.doc("fidCartes/" + x.cid)] : [])]));
+      part.forEach((x, k) => {
+        if (snaps[n * k].exists || snaps[n * k + 1].exists) return;
+        if (bq) { const c = snaps[n * k + 2]; x.mag = c.exists && c.data().pid === pid ? boutiqueDe(p, c.data()) : ""; }
+        gardes.push(x);
+      });
     }
     return gardes;
   }
+  // nombre de clients par boutique (magasins actifs) + clients sans boutique connue (dont ceux d'une boutique désactivée : ils restent dans « Toutes »)
+  const parBoutique = (p, L) => {
+    const actifs = GR.magasinsDe(p).filter(m => m.actif !== false), n = {};
+    L.forEach(x => { n[x.mag || ""] = (n[x.mag || ""] || 0) + 1; });
+    const boutiques = actifs.map(m => ({ id: m.id, nom: String(m.nom || ""), n: n[m.id] || 0 }));
+    return { boutiques, sansBoutique: L.length - boutiques.reduce((s, b) => s + b.n, 0) };
+  };
+  // répartition : ce qui part aujourd'hui (ce qui reste de la limite du jour), puis la limite entière chaque jour suivant à 10 h
+  const plan = (n, restant, limite) => {
+    const auj = Math.min(n, restant), reste = n - auj;
+    return { aujourdhui: auj, reste, joursEnPlus: reste ? (limite > 0 ? Math.ceil(reste / limite) : null) : 0 };
+  };
 
   /* ---------- lien de désinscription signé, propre au commerce ---------- */
   let cleCache = "";
@@ -240,17 +280,45 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     headers: { "List-Unsubscribe": `<${unClic}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }, tags: ["kiffy-promo", ...tags].map(t => String(t).slice(0, 50))
   });
 
+  // un e-mail à un client (lien de désinscription signé, prénom, lien vers SA carte)
+  async function envoiUn(c, x) {
+    const lien = await lienDesinscription(c.pid, x.cid);
+    const { html, texte } = modeleEmail({ nom: c.exp.nom, couleur: c.couleur, logo: c.logo, objet: c.objet, message: c.message, image: c.image, prenom: x.prenom, carte: `${EMAIL_SITE.value()}/f/?c=${x.cid}`, desinscription: lien.page });
+    return brevo("/smtp/email", { method: "POST", body: corpsBrevo({ p: c.p, exp: c.exp, a: x.email, objet: c.objet, html, texte, unClic: lien.unClic, tags: [c.pid] }) });
+  }
+  // une liste de clients : le premier seul (si Brevo refuse l'adresse d'envoi, on s'arrête avant d'écrire aux autres), puis 8 à la fois
+  async function envoiListe(c, L) {
+    let ok = 0, ko = 0, i = 0, refus = false;
+    const un = async x => {
+      try {
+        const r = await envoiUn(c, x);
+        if (r.ok) ok++; else { ko++; if (expRefuse(r)) refus = true; console.log("brevo envoi : statut", r.status, r.data && r.data.code, c.exp.email); }
+      } catch (e) { ko++; console.log("brevo envoi", e.message); }
+    };
+    if (L.length) await un(L[i++]);
+    const travail = async () => { while (i < L.length && !refus) await un(L[i++]); };
+    if (!refus && L.length > 1) await Promise.all(Array.from({ length: Math.min(8, L.length - 1) }, travail));
+    return { ok, ko, refus, tentes: i };
+  }
+  const rendreQuota = (j, n) => n > 0 ? db.runTransaction(async t => { const qs = await t.get(QUOTA); if (qs.exists && qs.data().jour === j) t.update(QUOTA, { envoyes: Math.max(0, (qs.data().envoyes || 0) - n) }); }).catch(() => {}) : null;
+
   const secrets = [BREVO_API_KEY], opts = { region: REGION, invoker: "public" };
 
   /* ===== 1) avant l'envoi : nombre exact de destinataires, limite du jour, aperçu ===== */
   const kiffyEmailPreparer = onCall({ ...opts, secrets, maxInstances: 5, timeoutSeconds: 60 }, async req => {
     const d = req.data || {}, { ref, p } = await kiffyCommerce(req.auth, d.pid), pid = ref.id;
     await syncBloques().catch(e => console.log("brevo sync", e.message));
-    const L = await destinataires(pid), q = await etatQuota(), couleur = couleurDe(p);
+    const mag = boutiqueDemandee(p, d.mag), tous = await destinataires(pid, p), q = await etatQuota(), couleur = couleurDe(p);
+    const L = mag ? tous.filter(x => x.mag === mag) : tous;
     const { html } = modeleEmail({ nom: nomExp(p), couleur, logo: logoUrl(pid, p), objet: propre(d.objet, 90).replace(/\n/g, " ") || "Objet de l’e-mail",
       message: propre(d.message, 2000) || "Votre message apparaîtra ici.", image: d.avecImage ? "__IMAGE__" : "", prenom: "Prénom", carte: "#", desinscription: "#" });
     let bloque = "", exp = null; try { verifierCommerce(p); exp = await expediteurDe(pid, p, ref); } catch (e) { bloque = e.message; }
-    return { destinataires: L.length, ...q, expediteur: exp, reponse: reponseDe(p), test: mailDe(req.auth), html, bloque };
+    // 🏬 boutiques + envois répartis encore en cours (l'app les affiche, avec « Arrêter »)
+    const bq = avecBoutiques(p) ? { mag, total: tous.length, ...parBoutique(p, tous) } : {};
+    const suites = (await db.collection("kiffyEnvois").where("pid", "==", pid).where("statut", "==", "suite").get()).docs
+      .map(x => ({ id: x.id, objet: x.data().objet, magNom: x.data().magNom || "", envoyes: x.data().envoyes || 0, reste: (x.data().reste || []).length, cree: x.data().cree ? x.data().cree.toMillis() : 0 }))
+      .sort((a, b) => a.cree - b.cree);
+    return { destinataires: L.length, ...q, plan: plan(L.length, q.restant, q.limite), ...bq, suites, expediteur: exp, reponse: reponseDe(p), test: mailDe(req.auth), html, bloque };
   });
 
   /* ===== 2) « M'envoyer un test » : à l'adresse du compte connecté seulement ===== */
@@ -288,51 +356,110 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     const eref = db.doc("kiffyEnvois/" + envoiId), deja = await eref.get();
     if (deja.exists) { const x = deja.data(); if (x.pid !== pid) throw new HttpsError("permission-denied", "Envoi invalide."); return { deja: true, statut: x.statut, prevus: x.prevus || 0, envoyes: x.envoyes || 0, echecs: x.echecs || 0 }; }
     if (!estAdmin) await verifierCode(pid, p, d.code);
-    const { objet, message } = contenu(d), empreinte = h(objet + "\n" + message), exp = await expediteurDe(pid, p, ref);
+    const { objet, message } = contenu(d), magE = boutiqueDemandee(p, d.mag), empreinte = h(objet + "\n" + message + (magE ? "\n@" + magE : "")), exp = await expediteurDe(pid, p, ref);
     // même message déjà envoyé il y a moins de 10 minutes (page rechargée, deuxième téléphone…) → refusé
     const recents = await db.collection("kiffyEnvois").where("pid", "==", pid).where("empreinte", "==", empreinte).get();
     if (recents.docs.some(x => x.data().statut !== "refusé" && Date.now() - ((x.data().cree && x.data().cree.toMillis()) || 0) < 10 * 60 * 1000)) throw new HttpsError("already-exists", "Ce message vient déjà d’être envoyé.");
     await syncBloques().catch(e => console.log("brevo sync", e.message));
-    const L = await destinataires(pid);
-    if (!L.length) throw new HttpsError("failed-precondition", "Aucun client n’a accepté de recevoir vos offres par e-mail pour le moment.");
+    const mag = magE, etaler = d.etaler === true, tous = await destinataires(pid, p);
+    const L = mag ? tous.filter(x => x.mag === mag) : tous, magNom = mag ? GR.nomMagasin(p, mag) : "";
+    if (!L.length) throw new HttpsError("failed-precondition", mag ? `Aucun client ${/^[aeiouyàâéèêîïôû]/i.test(magNom) ? "d’" : "de "}${magNom} n’a accepté de recevoir vos offres par e-mail pour le moment.` : "Aucun client n’a accepté de recevoir vos offres par e-mail pour le moment.");
     const image = await enregistrerImage(d.image), j = jourMaroc(), qui = mailDe(req.auth);
+    let Lj = L, reste = [];
     // réservation de la limite + création de l'envoi, ensemble (deux clics → un seul passe)
     const res = await db.runTransaction(async t => {
       const [es, qs, ls] = await t.getAll(eref, QUOTA, REGLAGE);
       if (es.exists) return { deja: es.data() };
       const lim = limiteDe(ls), utilises = qs.exists && qs.data().jour === j ? qs.data().envoyes || 0 : 0;
-      if (utilises + L.length > lim) throw new HttpsError("resource-exhausted", `Limite du jour atteinte : il reste ${pluriel(Math.max(0, lim - utilises), "e-mail")} aujourd’hui pour tous les commerces, et cet envoi en demande ${L.length}. Rien n’a été envoyé. Réessayez demain.`);
-      t.set(QUOTA, { jour: j, envoyes: utilises + L.length, maj: Timestamp.now() });
-      t.create(eref, { pid, commerce: String(p.nom || "").slice(0, 60), de: exp.email, qui, objet, empreinte, image: image ? 1 : 0, prevus: L.length, envoyes: 0, echecs: 0, statut: "en cours", cree: Timestamp.now() });
+      const dispo = Math.max(0, lim - utilises);
+      // trop pour aujourd'hui : l'ancienne app refuse (comme avant) ; la nouvelle répartit (le reste part les jours suivants à 10 h)
+      if (L.length > dispo && !etaler) throw new HttpsError("resource-exhausted", `Limite du jour atteinte : il reste ${pluriel(dispo, "e-mail")} aujourd’hui pour tous les commerces, et cet envoi en demande ${L.length}. Rien n’a été envoyé. Réessayez demain.`);
+      if (L.length > dispo && lim <= 0) throw new HttpsError("resource-exhausted", "Les e-mails promo sont arrêtés pour le moment (limite à 0). Contactez NFC WORK.");
+      Lj = L.slice(0, dispo); reste = L.slice(dispo).map(x => x.cid);   // jamais deux fois le même client : chacun est soit aujourd'hui, soit dans « reste »
+      t.set(QUOTA, { jour: j, envoyes: utilises + Lj.length, maj: Timestamp.now() });
+      t.create(eref, { pid, commerce: String(p.nom || "").slice(0, 60), de: exp.email, qui, objet, empreinte, image: image ? 1 : 0, prevus: L.length, envoyes: 0, echecs: 0, statut: "en cours", cree: Timestamp.now(),
+        ...(mag ? { mag, magNom } : {}), ...(reste.length ? { reste, message, imageUrl: image || "", aujourdhui: Lj.length, jourSuite: j } : {}) });   // jourSuite : la suite commence demain
       return {};
     });
     if (res.deja) return { deja: true, statut: res.deja.statut, prevus: res.deja.prevus || 0, envoyes: res.deja.envoyes || 0, echecs: res.deja.echecs || 0 };
-    const nom = exp.nom, couleur = couleurDe(p), logo = logoUrl(pid, p);
-    let ok = 0, ko = 0, i = 0, refus = false;
-    const un = async x => {
-      try {
-        const lien = await lienDesinscription(pid, x.cid);
-        const { html, texte } = modeleEmail({ nom, couleur, logo, objet, message, image, prenom: x.prenom, carte: `${EMAIL_SITE.value()}/f/?c=${x.cid}`, desinscription: lien.page });
-        const r = await brevo("/smtp/email", { method: "POST", body: corpsBrevo({ p, exp, a: x.email, objet, html, texte, unClic: lien.unClic, tags: [pid] }) });
-        if (r.ok) ok++; else { ko++; if (expRefuse(r)) refus = true; console.log("brevo envoi : statut", r.status, r.data && r.data.code, exp.email); }
-      } catch (e) { ko++; console.log("brevo envoi", e.message); }
-    };
-    // le premier e-mail seul : si Brevo refuse l'adresse d'envoi, on s'arrête avant d'écrire aux autres clients
-    await un(L[i++]);
-    const travail = async () => { while (i < L.length && !refus) await un(L[i++]); };
-    if (!refus) await Promise.all(Array.from({ length: Math.min(8, L.length - 1) }, travail));
+    const ctx = { pid, p, exp, objet, message, image, couleur: couleurDe(p), logo: logoUrl(pid, p) };
+    const { ok, ko, refus } = await envoiListe(ctx, Lj);
+    const ou = magNom ? ` (${magNom})` : "", qr = { role: estAdmin ? "admin" : "gerant", qui, action: "email", pid, commerce: String(p.nom || "") };
     if (refus) {
-      const nonParti = L.length - ok;   // échecs + jamais tentés : rendus à la limite du jour
-      await db.runTransaction(async t => { const qs = await t.get(QUOTA); if (qs.exists && qs.data().jour === j) t.update(QUOTA, { envoyes: Math.max(0, (qs.data().envoyes || 0) - nonParti) }); }).catch(() => {});
-      await eref.update({ envoyes: ok, echecs: L.length - ok, statut: ok ? "fini" : "refusé", fini: Timestamp.now() });
-      await journal({ role: estAdmin ? "admin" : "gerant", qui, action: "email", pid, commerce: String(p.nom || ""), detail: `E-mail « ${objet} » : adresse d’envoi ${exp.email} refusée par Brevo, ${ok} envoyé${ok > 1 ? "s" : ""}` });
+      await rendreQuota(j, Lj.length - ok);   // échecs + jamais tentés : rendus à la limite du jour
+      await eref.update({ envoyes: ok, echecs: Lj.length - ok, statut: ok ? "fini" : "refusé", fini: Timestamp.now(), ...(reste.length ? { reste: [], annules: reste.length } : {}) });
+      await journal({ ...qr, detail: `E-mail « ${objet} »${ou} : adresse d’envoi ${exp.email} refusée par Brevo, ${ok} envoyé${ok > 1 ? "s" : ""}` });
       if (!ok) throw new HttpsError("failed-precondition", msgExpRefuse(exp));
-      return { prevus: L.length, envoyes: ok, echecs: L.length - ok, de: exp.email };
+      return { prevus: L.length, envoyes: ok, echecs: Lj.length - ok, de: exp.email };
     }
-    if (ko) await db.runTransaction(async t => { const qs = await t.get(QUOTA); if (qs.exists && qs.data().jour === j) t.update(QUOTA, { envoyes: Math.max(0, (qs.data().envoyes || 0) - ko) }); }).catch(() => {});   // les échecs ne comptent pas
-    await eref.update({ envoyes: ok, echecs: ko, statut: "fini", fini: Timestamp.now() });
-    await journal({ role: estAdmin ? "admin" : "gerant", qui, action: "email", pid, commerce: String(p.nom || ""), detail: `E-mail « ${objet} » : ${ok} envoyé${ok > 1 ? "s" : ""}, ${ko} échec${ko > 1 ? "s" : ""}` });
-    return { prevus: L.length, envoyes: ok, echecs: ko, de: exp.email };
+    await rendreQuota(j, ko);   // les échecs ne comptent pas
+    const suite = reste.length > 0;
+    await eref.update({ envoyes: ok, echecs: ko, statut: suite ? "suite" : "fini", ...(suite ? {} : { fini: Timestamp.now() }) });
+    await journal({ ...qr, detail: `E-mail « ${objet} »${ou} : ${ok} envoyé${ok > 1 ? "s" : ""}, ${ko} échec${ko > 1 ? "s" : ""}${suite ? `, ${reste.length} pour les jours suivants` : ""}` });
+    const q2 = await etatQuota();
+    return { prevus: L.length, envoyes: ok, echecs: ko, de: exp.email, ...(suite ? { reste: reste.length, joursEnPlus: q2.limite > 0 ? Math.ceil(reste.length / q2.limite) : null, quand: "demain à 10 h" } : {}) };
+  });
+
+  /* ===== 3 bis) la suite des envois répartis : chaque jour à 10 h, dans ce qui reste de la limite du jour ===== */
+  async function continuer(id) {
+    const eref = db.doc("kiffyEnvois/" + id), j = jourMaroc();
+    // on prend les clients du jour ET on les retire de « reste » dans la même transaction : même si la fonction s'arrête, personne ne reçoit deux fois
+    const pris = await db.runTransaction(async t => {
+      const [es, qs, ls] = await t.getAll(eref, QUOTA, REGLAGE);
+      if (!es.exists || es.data().statut !== "suite") return null;
+      const x = es.data(), lim = limiteDe(ls), utilises = qs.exists && qs.data().jour === j ? qs.data().envoyes || 0 : 0, dispo = Math.max(0, lim - utilises);
+      if (x.jourSuite === j || !dispo) return null;   // une fois par jour ; rien de libre aujourd'hui → demain
+      const L = (x.reste || []).slice(0, dispo);
+      t.set(QUOTA, { jour: j, envoyes: utilises + L.length, maj: Timestamp.now() });
+      t.update(eref, { reste: (x.reste || []).slice(L.length), statut: "en cours", jourSuite: j });
+      return { x, L };
+    });
+    if (!pris || !pris.L.length) return null;
+    const { x, L } = pris, ps = await db.doc("fidProgrammes/" + x.pid).get(), p = ps.exists ? ps.data() : null;
+    const arret = async raison => { await rendreQuota(j, L.length); await eref.update({ statut: "arrêté", raison, annules: L.length + ((await eref.get()).data().reste || []).length, reste: [], fini: Timestamp.now() }); return { arret: raison }; };
+    if (!p) return arret("commerce introuvable");
+    try { verifierCommerce(p); } catch (e) { return arret(e.message); }
+    let exp; try { exp = await expediteurDe(x.pid, p, ps.ref); } catch (e) { return arret(e.message); }
+    // chaque client est revérifié le jour même : toujours d'accord, pas désinscrit, pas bloqué, toujours de ce commerce
+    const fiches = [];
+    for (let i = 0; i < L.length; i += 100) fiches.push(...await db.getAll(...L.slice(i, i + 100).map(cid => db.doc("fidClients/" + cid))));
+    const cand = fiches.map(f => f.exists && f.data().pid === x.pid && f.data().offresEmail === true && MAIL_OK.test(normMail(f.data().email)) ? { cid: f.id, email: normMail(f.data().email), prenom: majuscule(f.data().prenom) } : null).filter(Boolean);
+    const vus = new Set(), dest = [];
+    for (let i = 0; i < cand.length; i += 150) {
+      const part = cand.slice(i, i + 150), sn = await db.getAll(...part.flatMap(c => [db.doc("kiffyEmailsBloques/" + h(c.email)), db.doc(`kiffyDesinscrits/${x.pid}__${h(c.email)}`)]));
+      part.forEach((c, k) => { if (!sn[2 * k].exists && !sn[2 * k + 1].exists && !vus.has(c.email)) { vus.add(c.email); dest.push(c); } });
+    }
+    const ctx = { pid: x.pid, p, exp, objet: x.objet, message: x.message || "", image: x.imageUrl || "", couleur: couleurDe(p), logo: logoUrl(x.pid, p) };
+    const { ok, ko, refus } = await envoiListe(ctx, dest);
+    await rendreQuota(j, L.length - ok);   // ignorés (plus d'accord, désinscrits…) et échecs : rendus à la limite du jour
+    const apres = (await eref.get()).data(), resteN = (apres.reste || []).length;
+    const fin = refus || !resteN;
+    await eref.update({ envoyes: (apres.envoyes || 0) + ok, echecs: (apres.echecs || 0) + ko, ignores: (apres.ignores || 0) + (L.length - dest.length),
+      statut: refus ? "arrêté" : resteN ? "suite" : "fini", ...(refus ? { raison: "adresse d’envoi refusée par Brevo", annules: resteN + dest.length - ok, reste: [] } : {}), ...(fin ? { fini: Timestamp.now() } : {}) });
+    await journal({ role: "systeme", action: "email", pid: x.pid, commerce: String(p.nom || ""), detail: `E-mail « ${x.objet} »${x.magNom ? ` (${x.magNom})` : ""}, suite : ${ok} envoyé${ok > 1 ? "s" : ""}${ko ? `, ${ko} échec${ko > 1 ? "s" : ""}` : ""}${refus ? ", arrêté (adresse d’envoi refusée)" : resteN ? `, ${resteN} pour les jours suivants` : ", terminé"}` });
+    return { ok, ko, ignores: L.length - dest.length, reste: refus ? 0 : resteN };
+  }
+  const kiffyEmailSuite = onSchedule({ schedule: "0 10 * * *", timeZone: "Africa/Casablanca", region: REGION, secrets, timeoutSeconds: 540, memory: "512MiB", maxInstances: 1 }, async () => {
+    const s = await db.collection("kiffyEnvois").where("statut", "==", "suite").get();
+    // le plus ancien d'abord : chaque envoi avance tant qu'il reste de la place aujourd'hui
+    for (const d of s.docs.sort((a, b) => ((a.data().cree && a.data().cree.toMillis()) || 0) - ((b.data().cree && b.data().cree.toMillis()) || 0)))
+      await continuer(d.id).then(r => r && console.log("suite", d.id, JSON.stringify(r))).catch(e => console.log("suite", d.id, e.message));
+  });
+
+  /* ===== 3 ter) « Arrêter » un envoi réparti : ce qui n'est pas encore parti est annulé ===== */
+  const kiffyEmailArreter = onCall({ ...opts, maxInstances: 3 }, async req => {
+    const d = req.data || {}, { ref, p, estAdmin } = await kiffyCommerce(req.auth, d.pid), pid = ref.id, id = String(d.envoiId || "");
+    if (!/^[A-Za-z0-9_-]{16,40}$/.test(id)) throw new HttpsError("invalid-argument", "Envoi invalide.");
+    const eref = db.doc("kiffyEnvois/" + id);
+    const n = await db.runTransaction(async t => {
+      const s = await t.get(eref);
+      if (!s.exists || s.data().pid !== pid) throw new HttpsError("not-found", "Envoi introuvable.");
+      if (s.data().statut !== "suite") throw new HttpsError("failed-precondition", s.data().statut === "en cours" ? "Cet envoi part en ce moment : réessayez dans quelques minutes." : "Cet envoi est déjà terminé.");
+      const k = (s.data().reste || []).length; t.update(eref, { statut: "arrêté", raison: "arrêté par le commerce", annules: k, reste: [], fini: Timestamp.now() }); return k;
+    });
+    const x = (await eref.get()).data();
+    await journal({ role: estAdmin ? "admin" : "gerant", qui: mailDe(req.auth), action: "email", pid, commerce: String(p.nom || ""), detail: `E-mail « ${x.objet} »${x.magNom ? ` (${x.magNom})` : ""} : suite arrêtée, ${n} e-mail${n > 1 ? "s" : ""} annulé${n > 1 ? "s" : ""}` });
+    return { ok: true, annules: n };
   });
 
   /* ===== 4) désinscription (page du site + désabonnement en un clic des messageries) ===== */
@@ -377,5 +504,5 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     res.status(400).end();
   });
 
-  return { kiffyEmailPreparer, kiffyEmailTest, kiffyEmailEnvoyer, kiffyDesinscription, kiffyEmailImage };
+  return { kiffyEmailPreparer, kiffyEmailTest, kiffyEmailEnvoyer, kiffyEmailSuite, kiffyEmailArreter, kiffyDesinscription, kiffyEmailImage };
 };

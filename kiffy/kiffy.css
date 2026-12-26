@@ -453,3 +453,11 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 .champ-dom input { border: 0 !important; border-radius: 0 !important; flex: 1; min-width: 0; }
 .champ-dom span { padding: 0 12px 0 2px; color: #5B665F; font-weight: 500; font-size: 15px; white-space: nowrap; }
 .apercu-mail .de-mail { overflow-wrap: anywhere; }
+/* 🏬 e-mail : choix de la boutique, envoi réparti, envois en cours */
+.choix-bq { padding-top: 4px; padding-bottom: 4px; }
+.choix-bq button.ligne { width: 100%; background: none; border-left: 0; border-right: 0; border-top: 0; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.choix-bq button.ligne:last-child { border-bottom: 0; }
+.choix-bq .ligne[aria-checked="true"] .txt b { color: var(--vert-fonce); }
+.plan-envoi { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding: 10px 12px; border-radius: 14px; background: var(--menthe); color: var(--vert-fonce); font-size: 13px; line-height: 1.4; }
+.plan-envoi .ic { flex: none; margin-top: 1px; }
+#m-suites .ligne .lien { flex: none; padding: 8px 2px; }
