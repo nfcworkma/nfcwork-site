@@ -447,3 +447,9 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 .resultat-envoi .kv { font-size: 15px; }
 .jauge-mail { height: 10px; border-radius: 5px; background: #ECEEEC; overflow: hidden; }
 .jauge-mail i { display: block; height: 100%; border-radius: 5px; background: #16C172; transition: width .4s; }
+
+/* 📮 adresse d'envoi des promos : <adresse>@nfcwork.ma */
+.champ-dom { display: flex; align-items: center; border: 1px solid var(--bord); border-radius: 12px; background: var(--blanc); overflow: hidden; }
+.champ-dom input { border: 0 !important; border-radius: 0 !important; flex: 1; min-width: 0; }
+.champ-dom span { padding: 0 12px 0 2px; color: #5B665F; font-weight: 500; font-size: 15px; white-space: nowrap; }
+.apercu-mail .de-mail { overflow-wrap: anywhere; }

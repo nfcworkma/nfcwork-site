@@ -1222,19 +1222,23 @@
         ${notif ? `<div class="titre-sect">Aperçu de la notification</div>
         <div class="apercu-tel"><div class="notif"><span class="ap" style="background:${esc(P.couleur || "#16C172")}">${logoHTML(P)}</span><span style="flex:1;min-width:0"><span class="tt">${esc(String(P.nom).toUpperCase())}<span>maintenant</span></span><span class="cc" id="m-ap"></span></span></div></div>` : ""}
         ${mail ? `<div class="titre-sect">Aperçu de l’e-mail</div>
-        <div class="apercu-mail"><div class="ent"><span><span class="muted">De :</span> <b>${esc(P.nom)}</b> <span class="muted">&lt;promo@nfcwork.ma&gt;</span></span>
+        <div class="apercu-mail"><div class="ent"><span class="de-mail"><span class="muted">De :</span> <b id="m-de-nom">${esc(P.nom)}</b> <span class="muted" id="m-de-mail"></span></span>
           <span class="muted" id="m-rep"></span><span class="obj" id="m-obj"></span></div>
           <iframe id="m-if" title="Aperçu de l’e-mail" sandbox="allow-same-origin" scrolling="no"></iframe></div>` : ""}
         ${notif ? `<div class="info-vert">${ic("bell", 18)}<span><b>${cartes.length}</b> client${cartes.length > 1 ? "s" : ""} recevront la notification (Apple et Google Wallet)</span></div>` : ""}
         ${mail ? `<div class="info-vert" id="m-nb">${ic("mail", 18)}<span>Calcul des destinataires…</span></div><div class="note-msg" id="m-lim"></div>` : ""}
         <p class="err" id="m-e"></p>
         ${mail ? `<button class="btn-clair" id="m-test" style="padding:13px" ${bloque ? "disabled" : ""}>${ic("send", 18)} M’envoyer un test</button>` : ""}
-        <button class="btn-noir" id="m-go" ${bloque ? "disabled" : ""}>${S.envoyer}Envoyer</button>
+        <button class="btn-noir" id="m-go" ${bloque ? "disabled" : ""}>${S.envoyer}<span id="m-go-t">Envoyer</span></button>
       </div>${nav("message")}</div>`;
     brancherAdmin(); brancherSeg();
     $$("#m-canal [data-c]").forEach(b => (b.onclick = () => { if (canalMsg === b.dataset.c) return; canalMsg = b.dataset.c; ecranMessage(true); }));
     let prep = null, modele = "";
     const val = () => ({ t: $("#m-t").value.trim(), x: $("#m-x").value.trim() });
+    // « Envoyer à X clients » : e-mail = destinataires exacts (serveur) ; notification = cartes ; les deux = tous ceux qui recevront quelque chose
+    const nbEnvoi = () => !mail ? cartes.length : !prep ? null : notif ? Math.max(cartes.length, prep.destinataires) : prep.destinataires;
+    const libGo = () => { const n = nbEnvoi(); return n == null ? "Envoyer" : `Envoyer à ${n} client${n > 1 ? "s" : ""}`; };
+    $("#m-go-t").textContent = libGo();
     const ap = () => {
       brouillonMsg.t = $("#m-t").value; brouillonMsg.x = $("#m-x").value;
       const { t, x } = val();
@@ -1258,6 +1262,8 @@
       $("#m-nb").innerHTML = `${ic("mail", 18)}<span><b>${r.destinataires}</b> client${r.destinataires > 1 ? "s" : ""} recevront l’e-mail <span class="muted">(ils ont accepté vos offres)</span></span>`;
       $("#m-lim").textContent = `Limite du jour pour tous les commerces : ${r.restant} e-mail${r.restant > 1 ? "s" : ""} restant${r.restant > 1 ? "s" : ""} sur ${r.limite}.`;
       $("#m-rep").textContent = "Réponses vers : " + r.reponse;
+      if (r.expediteur) { $("#m-de-nom").textContent = r.expediteur.nom; $("#m-de-mail").textContent = `<${r.expediteur.email}>`; }
+      $("#m-go-t").textContent = libGo();
       if (r.bloque) $("#m-e").textContent = r.bloque;
       ap();
     }).catch(e => { if ($("#m-nb")) $("#m-nb").innerHTML = `${ic("alert-triangle", 18)}<span>Impossible de compter les destinataires. Vérifiez la connexion.</span>`; console.warn(e); });
@@ -1280,7 +1286,8 @@
       if (mail && !prep.destinataires) { $("#m-e").textContent = "Aucun client n’a encore accepté de recevoir vos offres par e-mail."; return; }
       if (mail && prep.destinataires > prep.restant) { $("#m-e").textContent = `Limite du jour atteinte : il reste ${prep.restant} e-mail${prep.restant > 1 ? "s" : ""} aujourd’hui pour tous les commerces, et cet envoi en demande ${prep.destinataires}. Réessayez demain.`; return; }
       const parts = [notif ? `${cartes.length} client${cartes.length > 1 ? "s" : ""} recevront la notification dans leur Wallet.` : "", mail ? `${prep.destinataires} client${prep.destinataires > 1 ? "s" : ""} recevront l’e-mail « ${t} ».` : ""].filter(Boolean);
-      if (!(await confirmer("Envoyer à tous les clients ?", parts.join(" "), "Envoyer"))) return;
+      if (mail && prep.expediteur) parts.push(`Expéditeur : ${prep.expediteur.nom} <${prep.expediteur.email}>.`);
+      if (!(await confirmer("Envoyer à tous les clients ?", parts.join(" "), libGo()))) return;
       let code = "";
       if (mail && !(code = await codeGerantPour("Envoi des e-mails : tapez le code du gérant"))) return;
       b.disabled = true;
@@ -2272,6 +2279,7 @@
       on: { wallet: k0.wallet !== false, anniv: ex ? ex.annivAuto !== false : true, relance: k0.relance !== false, avis: ex ? !!ex.lienAvis : false, employes: ex ? !!ex.employes : true, proche: ex ? !!(ex.lieux && ex.lieux.length) : true, promo: k0.promo !== false, essai: ex ? !!ex.essai : false },
       lienAvis: ex ? ex.lienAvis || "" : "", lieux: ex && Array.isArray(ex.lieux) ? ex.lieux : [], formule: k0.formule || "standard",
       emailMode: ex && ["facultatif", "obligatoire"].includes(ex.emailMode) ? ex.emailMode : "off", emailReponse: ex ? ex.emailReponse || "" : "",
+      expLocal: ex ? (/^([^@]+)@nfcwork\.ma$/.exec(String(ex.emailExpediteur || "").toLowerCase()) || [])[1] || "" : "", nomExp: ex ? ex.nomExpediteur || "" : "",
       ancien: !!(ex && ex.kiffy && k0.formule !== "pack"), pack: PACKS_KIFFY[k0.pack] ? k0.pack : "pro", periode: k0.periode || "mois", offre: ex ? !!k0.offreFinAnnee : offreDispo()
     };
     if (!s.rec) s.rec = METIERS[s.metier].rec;
@@ -2305,7 +2313,11 @@
           <div class="seg" id="em-mode"><button data-em="off">Désactivé</button><button data-em="facultatif">Facultatif</button><button data-em="obligatoire">Obligatoire</button></div>
           <small class="muted" style="font-size:12px" id="em-aide"></small>
           <label class="champ" style="font-weight:600">E-mail de réponse aux promos<input id="em-rep" type="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="120" value="${esc(s.emailReponse)}" placeholder="${esc(s.email || "contact@commerce.ma")}"></label>
-          <small class="muted" style="font-size:12px">Quand un client répond à un e-mail promo, la réponse arrive ici. Vide = l’e-mail du gérant.</small></section>
+          <small class="muted" style="font-size:12px">Quand un client répond à un e-mail promo, la réponse arrive ici. Vide = l’e-mail du gérant.</small>
+          <label class="champ" style="font-weight:600">Adresse d’envoi des promos<span class="champ-dom"><input id="em-exp" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="40" value="${esc(s.expLocal)}" placeholder="${esc(expAuto(ex, s.nom))}"><span>@nfcwork.ma</span></span></label>
+          <small class="muted" style="font-size:12px">Les clients voient cette adresse. Vide = créée automatiquement depuis le nom, sans accents ni espaces, jamais en double. Seul NFC WORK peut la changer.</small>
+          <label class="champ" style="font-weight:600">Nom affiché de l’expéditeur<input id="em-nom" maxlength="70" value="${esc(s.nomExp)}" placeholder="${esc((ex && ex.groupe && ex.groupe.id && ex.groupe.nom) || s.nom || "Nom du commerce")}"></label>
+          <small class="muted" style="font-size:12px">Vide = le nom du commerce (ou du groupe, ex. « Jeff de Bruges » pour Rabat et Kénitra).</small></section>
         <section class="section" style="gap:10px"><b>8 · ${PRIX ? "Abonnement et plaque" : "Plaque"}</b>
           ${PRIX ? (s.ancien ? `<div class="kv" style="font-size:14px"><span>Formule actuelle (conservée)</span><b>${s.formule === "offre" ? "Offre fin d’année 2025" : "Standard"} · ${esc(k0.mensuel || TARIF.mensuel)} DH / mois</b></div>
             <div class="muted" style="font-size:12.5px">Ce commerce garde son tarif actuel. Les packs Essentiel / Pro sont pour les nouveaux abonnements.</div>`
@@ -2377,6 +2389,8 @@
     $$("#ab-per [data-per]").forEach(b => (b.onclick = () => { s.periode = b.dataset.per; dessine(); }));
     $$("#em-mode [data-em]").forEach(b => (b.onclick = () => { s.emailMode = b.dataset.em; dessine(); }));
     $("#em-rep").oninput = e => (s.emailReponse = e.target.value);
+    $("#em-exp").oninput = e => (s.expLocal = e.target.value);
+    $("#em-nom").oninput = e => (s.nomExp = e.target.value);
     if ($("#ab-offre")) $("#ab-offre").onchange = e => { s.offre = e.target.checked; dessine(); };
     $("#pl-scan").onclick = async () => { const c = await scannerPlaque(); if (!c) return; s.plaque = c; $("#pl-txt").innerHTML = `<b>Plaque ${esc(c)}</b> · sera liée à la création`; $("#pl-scan").textContent = "Changer"; };
     dessine();
@@ -2388,6 +2402,8 @@
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "E-mail du gérant invalide."; return; }
       if (s.on.avis && !/^https:\/\//.test(s.lienAvis)) { err.textContent = "Collez le lien Google « laisser un avis » (https://…), ou désactivez Avis Google."; return; }
       if (String(s.emailReponse || "").trim() && !/^[a-z0-9._%+'-]+@[a-z0-9-]+([.][a-z0-9-]+)*[.][a-z]{2,}$/.test(String(s.emailReponse).trim().toLowerCase())) { err.textContent = "E-mail de réponse aux promos invalide."; return; }
+      const expLocal = String(s.expLocal || "").trim().toLowerCase().replace(/@nfcwork\.ma$/, "");
+      if (expLocal && (!EXP_OK.test(expLocal) || EXP_RESERVEES.has(expLocal))) { err.textContent = EXP_RESERVEES.has(expLocal) ? `« ${expLocal} » est réservée : choisissez une autre adresse d’envoi.` : "Adresse d’envoi : lettres minuscules sans accents, chiffres, point ou tiret (3 à 40)."; return; }
       b.disabled = true; b.textContent = "Enregistrement…";
       const m = METIERS[s.metier];
       const data = {
@@ -2404,6 +2420,8 @@
       if ((ex && ["facultatif", "obligatoire"].includes(ex.emailMode) ? ex.emailMode : "off") !== s.emailMode) data.emailMode = s.emailMode;   // écrit seulement s'il change
       const repMail = String(s.emailReponse || "").trim().toLowerCase();
       if (repMail !== ((ex && ex.emailReponse) || "")) data.emailReponse = repMail;
+      const nomExp = String(s.nomExp || "").trim().slice(0, 70);
+      if (nomExp !== ((ex && ex.nomExpediteur) || "")) data.nomExpediteur = nomExp;
       if (!s.ancien) data.pack = s.pack;   // nouvel abonnement : le pack choisi donne ses fonctions (modifiable ensuite dans la fiche)
       // Apple Wallet n'accepte que le PNG : logoPng toujours fabriqué à partir du logo (comme l'Espace)
       if (data.logoData && !/^data:image\/png;base64,/.test(data.logoPng || "")) { try { const bl = await (await fetch(data.logoData)).blob(); data.logoPng = (await lireLogo(new File([bl], "logo", { type: bl.type }))).png; } catch (x) {} }
@@ -2417,6 +2435,15 @@
           for (;;) { const [x, y] = await Promise.all([db.doc("fidProgrammes/" + id).get(), db.doc("settings/fidlien-" + id).get().catch(() => ({ exists: false }))]); if (!x.exists && !y.exists) break; id = base + "-" + i++; }
           Object.assign(data, { modeClient: "commercant", delaiH: 3, modeEmploye: "visite", actif: true, cadeauAnniv: "", annivMessage: "", createdAt: FV.serverTimestamp() });
         }
+        // 📮 adresse d'envoi changée : réservée d'abord (jamais deux commerces sur la même adresse ; un groupe la partage)
+        const ancienExp = s0Exp(ex);
+        if (expLocal && expLocal !== ancienExp) {
+          const cle = ex && ex.groupe && typeof ex.groupe === "object" && ex.groupe.id ? "g:" + ex.groupe.id : "p:" + id, r = db.doc("kiffyAdmin/exp-" + expLocal);
+          const pris = await db.runTransaction(async t => { const x = await t.get(r); if (x.exists && x.data().cle !== cle) return x.data().nom || "un autre commerce"; if (!x.exists) t.set(r, { cle, pid: id, nom: nomExp || data.nom, le: FV.serverTimestamp() }); return ""; });
+          if (pris) throw Object.assign(new Error(`L’adresse ${expLocal}@nfcwork.ma est déjà utilisée par ${pris}.`), { champ: true });
+          data.emailExpediteur = expLocal + "@nfcwork.ma";
+          if (ancienExp && cle.startsWith("p:")) await db.runTransaction(async t => { const o = db.doc("kiffyAdmin/exp-" + ancienExp), x = await t.get(o); if (x.exists && x.data().cle === cle) t.delete(o); }).catch(() => {});
+        } else if (!expLocal && ancienExp) data.emailExpediteur = "";   // vide : le serveur la recrée depuis le nom au prochain envoi
         await db.doc("fidProgrammes/" + id).set(data, { merge: true });
         if (s.fondPerso && !s.fondPerso.deja) await db.doc("fidFonds/" + id).set({ png: s.fondPerso.png, jpg: s.fondPerso.jpg, maj: Date.now(), ownerEmail: email });
         else if (s.fondPerso) { if (String((fp0 || {}).ownerEmail || "").toLowerCase() !== email) await db.doc("fidFonds/" + id).update({ ownerEmail: email }); }
@@ -2434,9 +2461,16 @@
           journal("creation", "Commerce créé · " + email, { id, nom: data.nom });
         } else { toast("Carte enregistrée (les Wallet se mettent à jour tout seuls)", true); journal("design", "Carte modifiée (design, règle, options)", { id, nom: data.nom }); }
         progsAdmin = []; aller("#/admin/c/" + encodeURIComponent(id));
-      } catch (e) { erreur(e); b.disabled = false; b.textContent = ex ? "Enregistrer" : "Créer et envoyer l’accès au gérant"; }
+      } catch (e) { if (e && e.champ) err.textContent = e.message; else erreur(e); b.disabled = false; b.textContent = ex ? "Enregistrer" : "Créer et envoyer l’accès au gérant"; }
     };
   }
+  // 📮 adresse d'envoi des promos (mêmes règles que le serveur, functions/emails.js)
+  const EXP_OK = /^(?!.*\.\.)[a-z0-9](?:[a-z0-9.-]{1,38}[a-z0-9])$/;
+  const EXP_RESERVEES = new Set(["promo", "contact", "admin", "administrateur", "info", "infos", "support", "aide", "help", "hello", "bonjour", "noreply", "nepasrepondre",
+    "postmaster", "abuse", "hostmaster", "webmaster", "mailerdaemon", "root", "security", "securite", "dmarc", "bounce", "bounces", "nfcwork", "kiffy", "facture", "factures",
+    "facturation", "compta", "comptabilite", "commercial", "vente", "ventes", "rh", "jobs", "recrutement", "test", "tests", "demo", "wallet", "apple", "google", "brevo"]);
+  const s0Exp = ex => (/^([^@]+)@nfcwork\.ma$/.exec(String((ex && ex.emailExpediteur) || "").toLowerCase()) || [])[1] || "";
+  const expAuto = (ex, nom) => String((ex && ex.groupe && ex.groupe.id && ex.groupe.nom) || nom || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 30) || "automatique";
 
   /* ---------------- espace NFC WORK : module kiffy-admin.js ---------------- */
   const K = {
