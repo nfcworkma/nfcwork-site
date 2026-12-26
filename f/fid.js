@@ -231,9 +231,9 @@
       app.innerHTML = `${fondHaut(k)}
         ${cree ? `<div class="jcree"><span class="jcoche" aria-hidden="true">✓</span><h1>Carte créée !</h1><p>Ajoutez-la à votre Wallet</p>${msg[2] ? `<p class="jplus">${msg[2]}</p>` : ""}</div>`
           : msg ? `<div class="msg ${msg[0]} jmsg">${msg[1]}</div>` : ""}
+        ${pret ? bravoJeff(p) : ""}
         ${badgeWallet(c, true)}
         ${voteBloc()}
-        ${pret ? bravoJeff(p) : ""}
         ${carteWallet(k, p, c, obj, pts, nouveau)}
         ${p.lienAvis && !c.avisOk ? `<a class="avisbtn" href="${esc(p.lienAvis)}" target="_blank" rel="noopener">⭐ Laissez-nous un avis Google : <b>+1 point offert</b><small>Ensuite, montrez votre carte à la caisse.</small></a>` : ""}
         ${parrainBloc()}
