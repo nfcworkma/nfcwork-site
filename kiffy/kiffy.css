@@ -410,3 +410,20 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 .msg-eq .h { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--gris); } .msg-eq .h b { color: var(--noir); font-size: 14.5px; }
 .msg-eq .x { font-size: 15px; white-space: pre-wrap; word-break: break-word; } .msg-eq.nouveau .h b::after { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: #E5484D; margin-left: 6px; vertical-align: 1px; }
 .emp-msg { margin-top: 10px; }
+
+/* ✉️ Base clients (gérant, code à chaque ouverture) */
+.lien-fiches { display: flex; align-items: center; gap: 12px; padding: 14px 16px; text-decoration: none; color: inherit; -webkit-tap-highlight-color: transparent; }
+.lien-fiches .ico { width: 40px; height: 40px; border-radius: 12px; background: var(--noir); color: var(--vert); display: flex; align-items: center; justify-content: center; flex: none; }
+.lien-fiches .txt { flex: 1; min-width: 0; }
+.lien-fiches .txt b { display: block; font-size: 15px; }
+.lien-fiches .txt span { font-size: 12.5px; color: var(--gris); }
+.fiches-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fiches-stats > div { background: var(--blanc); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 2px; }
+.fiches-stats b { font-size: 24px; font-weight: 800; letter-spacing: -.5px; }
+.fiches-stats span { font-size: 12px; color: var(--gris); line-height: 1.25; }
+.fiches-stats > div.vert { background: var(--menthe); }
+.fiches-stats > div.vert b { color: var(--lien); }
+.ligne.fiche { align-items: flex-start; }
+.ligne.fiche .txt span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne.fiche .tag { margin-top: 2px; }
+.tag.gris { background: var(--ligne); color: var(--gris); }

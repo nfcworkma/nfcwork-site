@@ -326,6 +326,16 @@
      le client qui recrée sa carte (application ajoutée à l'écran d'accueil, autre navigateur, nouveau téléphone…)
      retrouve SA carte avec ses points, au lieu d'en créer une deuxième */
   const telNorm = t => { const d = String(t || "").replace(/\D/g, ""); return d.slice(-9); };
+  // ✉️ format de l'e-mail (même motif que les règles Firestore de fidClients)
+  const mailOk = m => m.length <= 120 && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(m) && !/\.\.|^\.|\.@|@-|-\./.test(m);
+  // 🎂 date de naissance : "AAAA-MM-JJ", "" si rien n'est choisi, false si incomplète ou impossible (31 février, dans le futur…)
+  const dateNaissance = (j, m, a) => {
+    if (!j && !m && !a) return "";
+    if (!j || !m || !a) return false;
+    const d = new Date(Date.UTC(+a, +m - 1, +j));
+    if (d.getUTCDate() !== +j || d.getUTCMonth() !== +m - 1 || d > new Date()) return false;
+    return `${a}-${m}-${j}`;
+  };
   async function idTel(pid, tel) {
     const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("nfcwork-fid|" + pid + "|" + telNorm(tel))));
     const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = "";
@@ -347,21 +357,45 @@
       }
     }
     const bonusI = nbP(prog, prog.parrainBonus, 0), invite = REF && parrainOn(prog);
+    // ✉️ e-mail du client, réglé par commerce (NFC WORK) : "off" (par défaut), "facultatif" ou "obligatoire"
+    const modeMail = ["facultatif", "obligatoire"].includes(prog.emailMode) ? prog.emailMode : "off";
+    const anMax = new Date().getFullYear();
+    const opt = (v, t) => `<option value="${v}">${t}</option>`;
     app.innerHTML = `${brand(prog)}
       ${invite ? `<div class="invite">🤝 Un ami vous invite chez <b>${esc(prog.nom)}</b>.${bonusI > 0 ? ` Votre 1re visite vous rapporte <b>${esc(nbTampons(prog, bonusI))} en plus</b>.` : ""}</div>` : ""}
       <div class="paper"><h2>Votre carte fidélité</h2><p>${esc(regle(prog))}. C’est gratuit, sans application.</p>
       ${prog.guide ? `<ol style="color:var(--muted);margin:0 0 16px;padding-inline-start:20px;line-height:1.6">${prog.guide.split(/\n+/).filter(Boolean).map(l => `<li>${esc(l)}</li>`).join("")}</ol>` : ""}
-      <form id="jf"><label>Prénom<input id="jn" required maxlength="60" autocomplete="given-name"></label>
-      <label>Téléphone<input id="jt" type="tel" inputmode="tel" required maxlength="30" autocomplete="tel" placeholder="06 12 34 56 78"></label>
-      <label>🎂 Anniversaire <span style="font-weight:400;opacity:.7">(facultatif : un cadeau ce jour-là)</span><span style="display:flex;gap:8px"><select id="jj" style="flex:1"><option value="">Jour</option>${Array.from({ length: 31 }, (_, i) => `<option>${String(i + 1).padStart(2, "0")}</option>`).join("")}</select><select id="jm" style="flex:1.4"><option value="">Mois</option>${["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"].map((m, i) => `<option value="${String(i + 1).padStart(2, "0")}">${m}</option>`).join("")}</select></span></label>
-      <p class="err" id="je"></p><button class="btn primary">Créer ma carte</button></form>
+      <form id="jf" novalidate>
+      <div class="duo"><label>Prénom<input id="jn" required maxlength="60" autocomplete="given-name" autocapitalize="words" enterkeyhint="next"></label>
+      <label>Nom<input id="jnf" required maxlength="60" autocomplete="family-name" autocapitalize="words" enterkeyhint="next"></label></div>
+      <label>Téléphone<input id="jt" type="tel" inputmode="tel" required maxlength="30" autocomplete="tel" placeholder="06 12 34 56 78" enterkeyhint="next"></label>
+      ${modeMail === "off" ? "" : `<label>E-mail${modeMail === "facultatif" ? ` <span class="fac">facultatif</span>` : ""}<input id="jmail" type="email" inputmode="email" maxlength="120" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="prenom@exemple.com" ${modeMail === "obligatoire" ? "required" : ""}></label>`}
+      <div class="lbl-g">Date de naissance <span class="fac">facultatif</span></div>
+      <div class="dn"><select id="jj" aria-label="Jour de naissance">${opt("", "Jour")}${Array.from({ length: 31 }, (_, i) => opt(String(i + 1).padStart(2, "0"), i + 1)).join("")}</select>
+        <select id="jm" aria-label="Mois de naissance">${opt("", "Mois")}${["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"].map((m, i) => opt(String(i + 1).padStart(2, "0"), m)).join("")}</select>
+        <select id="ja" aria-label="Année de naissance">${opt("", "Année")}${Array.from({ length: anMax - 1920 + 1 }, (_, i) => opt(anMax - i, anMax - i)).join("")}</select></div>
+      <p class="aide">Pour vous souhaiter votre anniversaire.</p>
+      ${modeMail === "off" ? "" : `<label class="accord"><input type="checkbox" id="joffres"><span class="coche" aria-hidden="true"></span><span>J’accepte de recevoir les offres de ${esc(prog.nom)} par e-mail.</span></label>`}
+      <p class="err" id="je" role="alert"></p><button class="btn primary">Créer ma carte</button></form>
       <p class="tip" style="margin:12px 0 0">Vous avez déjà une carte ? Entrez le <b>même numéro</b> : vous retrouvez votre carte et vos points.</p></div>
-      <p class="tip">Vos informations servent seulement à votre carte chez ${esc(prog.nom)}.</p>${pied}`;
+      <p class="tip">Vos informations servent seulement à votre carte chez ${esc(prog.nom)}.${modeMail === "off" ? "" : " Vous recevez ses offres par e-mail seulement si vous cochez la case, et vous pouvez vous désinscrire à tout moment."}</p>${pied}`;
+    app.querySelectorAll(".dn select").forEach(s => { const m = () => s.classList.toggle("vide", !s.value); m(); s.addEventListener("change", m); });
     document.getElementById("jf").onsubmit = async e => {
       e.preventDefault();
-      const nom = document.getElementById("jn").value.trim(), tel = document.getElementById("jt").value.trim(), b = e.target.querySelector("button");
-      if (!nom) return;
-      if (tel.replace(/\D/g, "").length < 9) { document.getElementById("je").textContent = "Numéro de téléphone incomplet."; return; }
+      const val = id => { const x = document.getElementById(id); return x ? x.value.replace(/\s+/g, " ").trim() : ""; };
+      const nom = val("jn"), nomF = val("jnf"), tel = val("jt"), b = e.target.querySelector("button"), err = document.getElementById("je");
+      const mail = val("jmail").replace(/\s/g, "").toLowerCase(), offres = !!(document.getElementById("joffres") || {}).checked;
+      const jj = val("jj"), jm = val("jm"), ja = val("ja");
+      const faute = (msg, id) => { err.textContent = msg; const x = id && document.getElementById(id); if (x) x.focus(); };
+      if (!nom) return faute("Écrivez votre prénom.", "jn");
+      if (!nomF) return faute("Écrivez votre nom.", "jnf");
+      if (tel.replace(/\D/g, "").length < 9) return faute("Numéro de téléphone incomplet.", "jt");
+      if (modeMail === "obligatoire" && !mail) return faute("Écrivez votre e-mail.", "jmail");
+      if (mail && !mailOk(mail)) return faute("Cet e-mail n’a pas l’air correct. Exemple : prenom@gmail.com", "jmail");
+      if (offres && !mail) return faute("Écrivez votre e-mail pour recevoir les offres.", "jmail");
+      const naissance = dateNaissance(jj, jm, ja);
+      if (naissance === false) return faute("Date de naissance incomplète ou impossible : choisissez le jour, le mois et l’année, ou laissez les trois vides.", "jj");
+      err.textContent = "";
       b.disabled = true; b.textContent = "Création…";
       let cid = "";
       try {
@@ -375,15 +409,20 @@
           await ouvrirCarte(cid, ["ok", `👋 Bon retour ${esc(ex.nom || nom)} ! Votre carte est retrouvée, avec vos points.`]);
           return;
         }
-        const jj = document.getElementById("jj").value, jm = document.getElementById("jm").value;
         const champs = { pid: enc(pid), ownerEmail: enc(prog.ownerEmail || ""), nom: enc(nom.slice(0, 60)), tel: enc(tel.slice(0, 30)),
             points: enc(0), total: enc(0), recompenses: enc(0), lastAt: enc({ ts: "1970-01-01T00:00:00Z" }) };
-        const creer = f => commit({ update: { name: nomDoc("fidCartes/" + cid), fields: f },
+        const carteW = f => ({ update: { name: nomDoc("fidCartes/" + cid), fields: f },
           updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }], currentDocument: { exists: false } });
-        if (jj && jm) {
-          try { await creer(Object.assign({ anniv: enc(jm + "-" + jj) }, champs)); }
-          catch (x) { if (x && x.status === 409) throw x; await creer(champs); }   // règles anciennes : sans l'anniversaire
-        } else await creer(champs);
+        // la carte (lisible avec son lien) garde ses champs habituels ; nom de famille, e-mail, date de naissance et accord
+        // vont dans fidClients/{cid}, lisible seulement par le gérant du commerce et NFC WORK. Les deux sont écrits ensemble.
+        const fiche = { pid: enc(pid), ownerEmail: enc(prog.ownerEmail || ""), prenom: enc(nom.slice(0, 60)), nom: enc(nomF.slice(0, 60)), offresEmail: enc(offres) };
+        if (mail) fiche.email = enc(mail);
+        if (naissance) fiche.naissance = enc(naissance);
+        const ficheW = { update: { name: nomDoc("fidClients/" + cid), fields: fiche },
+          updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }, ...(offres ? [{ fieldPath: "offresDate", setToServerValue: "REQUEST_TIME" }] : [])],
+          currentDocument: { exists: false } };
+        try { await commit([carteW(Object.assign(naissance ? { anniv: enc(naissance.slice(5)) } : {}, champs)), ficheW]); }
+        catch (x) { if (x && x.status === 409) throw x; console.warn("fiche client refusée, carte seule", x && x.body); await commit(carteW(champs)); }   // règles anciennes : la carte seule, comme avant
         lsSet("nfcwork-fid-" + pid, cid);
         let sc = null; try { sc = JSON.parse(sessionStorage.getItem(SCAN) || "null"); } catch (e) {}
         if (sc && sc.pid === pid && Date.now() - sc.t < 10 * 60000) { await pointCaisse(cid, sc.w, sc.j); return; }
