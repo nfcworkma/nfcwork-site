@@ -1882,6 +1882,12 @@
     return `<span class="tag menthe">Actif</span>`;
   }
   let rechercheAdmin = "", filtreAdmin = "tous";
+  // ☑️ « Sélectionner » : plusieurs commerces archivés (ou restaurés) en une seule confirmation ; null = liste normale
+  let selAdmin = null;
+  const abonne = p => !!(p.kiffy && !p.kiffy.resilie && packDe(p));
+  const nbClientsAdmin = p => (cartesAdmin[p.id] || { n: 0 }).n;
+  const enOrange = p => nbClientsAdmin(p) > 0 || abonne(p);   // à vérifier avant d'archiver : des clients ou un abonnement
+  const tagOrange = p => { const n = nbClientsAdmin(p), a = abonne(p); return enOrange(p) ? `<span class="tag orange">${n ? `${n} client${n > 1 ? "s" : ""}` : ""}${n && a ? " · " : ""}${a ? "Abonnement" : ""}</span>` : ""; };
   const etat = p => p.arch ? "archive" : p.actif === false ? "pause" : impayes(p.id).length ? "impaye" : p.essai && p.expire >= jourPlus(0) ? "essai" : "actif";
   async function adminAccueil() {
     document.body.classList.remove("sombre");
@@ -1894,18 +1900,49 @@
     const base = filtreAdmin === "archive" ? progsArchives : progsAdmin.filter(p => filtreAdmin === "tous" || etat(p) === filtreAdmin);
     const L = base.filter(p => !q || String(p.nom).toLowerCase().includes(q) || String(p.ville || "").toLowerCase().includes(q) || String(p.ownerEmail || "").includes(q)).sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
     const nb = k => k === "archive" ? progsArchives.length : progsAdmin.filter(p => k === "tous" || etat(p) === k).length;
-    app.innerHTML = `<div class="ecran nav">
+    app.innerHTML = `<div class="ecran nav${selAdmin ? " avec-sel" : ""}">
       <div class="haut-fixe" style="padding:var(--haut) 20px 6px;display:flex;justify-content:space-between;align-items:center"><div><div class="eyebrow">ESPACE NFC WORK</div><div style="font-size:26px;font-weight:800">Mes commerces</div></div><span style="font-family:var(--logo);font-weight:800;font-size:22px">kiffy</span></div>
       <div class="page" style="padding-top:8px;gap:12px">
         <div class="ca">${PRIX ? `<div class="t">Encaissé ce mois</div><div class="m">${encaisse.toLocaleString("fr-FR")} <span>DH</span></div>` : `<div class="t">Commerces</div><div class="m">${progsAdmin.length}</div>`}
           <div class="g"><div><b>${nAct}</b><span>Actifs</span></div><div><b>${nEss}</b><span>En essai</span></div>${PRIX ? `<div class="rouge"><b>${nImp}</b><span>Impayés</span></div>` : `<div><b>${progsAdmin.filter(p => p.actif === false).length}</b><span>En pause</span></div>`}</div></div>
         <label class="recherche">${S.loupe}<input id="aq" placeholder="Nom, ville ou e-mail" value="${esc(rechercheAdmin)}" autocomplete="off"></label>
         <div class="puces">${[["tous", "Tous"], ["actif", "Actifs"], ["essai", "Essai"], ["impaye", "Impayés"], ["pause", "En pause"], ["archive", "Archivés"]].map(([k, t]) => `<button class="puce${filtreAdmin === k ? " on" : ""}" data-fa="${k}">${t} · ${nb(k)}</button>`).join("")}</div>
-        <div class="carte liste">${L.length ? L.map(p => `<a class="ligne" href="#/admin/c/${esc(p.id)}"><span class="tuile" style="background:${esc(p.couleur || "#16C172")};color:${clair(p.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))} · ${(cartesAdmin[p.id] || { n: 0 }).n} clients${p.ville ? " · " + esc(p.ville) : ""}${memeNom(p) ? ` · <b style="color:#9B1C1C">${esc(p.id)}</b>` : ""}</span></span>${memeNom(p) ? `<span class="tag rouge">Même nom</span>` : ""}${statut(p)}</a>`).join("") : `<div class="vide">Aucun commerce. Touchez + pour en créer un.</div>`}</div>
-      </div>${navAdmin("accueil")}</div>`;
+        ${L.length ? `<div class="sel-tete"><span>${L.length} commerce${L.length > 1 ? "s" : ""}</span><span>${selAdmin ? `<button class="lien" id="sel-tout">${L.every(p => selAdmin.has(p.id)) ? "Tout désélectionner" : "Tout sélectionner"}</button>` : ""}<button class="lien" id="sel-mode">${selAdmin ? "Annuler" : "Sélectionner"}</button></span></div>` : ""}
+        ${selAdmin && L.some(enOrange) ? `<div class="note-msg sel-note">En orange : des clients ou un abonnement. Archiver n’efface rien, mais vérifiez avant.</div>` : ""}
+        <div class="carte liste">${L.length && selAdmin ? L.map(p => { const on = selAdmin.has(p.id); return `<button type="button" class="ligne sel-ligne${on ? " on" : ""}${enOrange(p) ? " orange" : ""}" data-sel="${esc(p.id)}" role="checkbox" aria-checked="${on}"><span class="rond">${on ? S.coche(15, "#FFFFFF") : ""}</span><span class="tuile" style="background:${esc(p.couleur || "#16C172")};color:${clair(p.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))}${p.ville ? " · " + esc(p.ville) : ""}${memeNom(p) ? ` · <b style="color:#9B1C1C">${esc(p.id)}</b>` : ""}</span>${tagOrange(p)}</span></button>`; }).join("")
+          : L.length ? L.map(p => `<a class="ligne" href="#/admin/c/${esc(p.id)}"><span class="tuile" style="background:${esc(p.couleur || "#16C172")};color:${clair(p.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))} · ${(cartesAdmin[p.id] || { n: 0 }).n} clients${p.ville ? " · " + esc(p.ville) : ""}${memeNom(p) ? ` · <b style="color:#9B1C1C">${esc(p.id)}</b>` : ""}</span></span>${memeNom(p) ? `<span class="tag rouge">Même nom</span>` : ""}${statut(p)}</a>`).join("") : `<div class="vide">Aucun commerce. Touchez + pour en créer un.</div>`}</div>
+      </div>${selAdmin ? `<div class="barre-sel"><span><b>${selAdmin.size}</b> sélectionné${selAdmin.size > 1 ? "s" : ""}</span><button class="btn-noir moyen${filtreAdmin === "archive" ? "" : " danger"}" id="sel-go" ${selAdmin.size ? "" : "disabled"}>${filtreAdmin === "archive" ? `${ic("refresh", 18)} Restaurer` : `${ic("archive", 18)} Archiver`}</button></div>` : ""}${navAdmin("accueil")}</div>`;
     brancherNavAdmin();
-    $$("[data-fa]").forEach(b => (b.onclick = () => { filtreAdmin = b.dataset.fa; adminAccueil(); }));
+    $$("[data-fa]").forEach(b => (b.onclick = () => { filtreAdmin = b.dataset.fa; if (selAdmin) selAdmin = new Set(); adminAccueil(); }));   // autre filtre : sélection vidée
+    if ($("#sel-mode")) $("#sel-mode").onclick = () => { selAdmin = selAdmin ? null : new Set(); adminAccueil(); };
+    if ($("#sel-tout")) $("#sel-tout").onclick = () => { const tous = L.every(p => selAdmin.has(p.id)); L.forEach(p => (tous ? selAdmin.delete(p.id) : selAdmin.add(p.id))); adminAccueil(); };
+    $$("[data-sel]").forEach(b => (b.onclick = () => { const id = b.dataset.sel; selAdmin.has(id) ? selAdmin.delete(id) : selAdmin.add(id); adminAccueil(); }));
+    if ($("#sel-go")) $("#sel-go").onclick = () => archiverSelection(base.filter(p => selAdmin.has(p.id)), filtreAdmin === "archive");
     $("#aq").oninput = e => { rechercheAdmin = e.target.value; const pos = e.target.selectionStart; adminAccueil(); const r = $("#aq"); r.focus(); r.setSelectionRange(pos, pos); };
+  }
+  // ☑️ archiver (ou restaurer) plusieurs commerces : UNE confirmation, sans taper les noms ; mêmes champs que « Supprimer » / « Restaurer » d'un seul commerce
+  // (rien n'est effacé : cartes, clients, historique et paiements restent ; restauration possible dans « Archivés »)
+  function archiverSelection(P0, restaurer) {
+    if (!P0.length) return;
+    const n = P0.length, k = P0.filter(enOrange).length, mot = restaurer ? "Restaurer" : "Archiver";
+    const f = feuille(`<h2>${mot} ${n} commerce${n > 1 ? "s" : ""} ?</h2>
+      <p class="muted" style="margin:0;font-size:14px">${restaurer ? "Ils reviennent dans la liste, en pause : réactivez ensuite ceux qui doivent fonctionner." : "Ils sont mis en pause et retirés de la liste. Rien n’est effacé : cartes des clients, historique et paiements sont conservés. Restauration possible dans « Archivés »."}</p>
+      ${!restaurer && k ? `<div class="avert-orange">${ic("alert-triangle", 16)}<span><b>${k}</b> ${k > 1 ? "ont" : "a"} des clients ou un abonnement.</span></div>` : ""}
+      <div class="carte liste sel-recap">${P0.map(p => `<div class="ligne${enOrange(p) ? " orange" : ""}"><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))}${p.ville ? " · " + esc(p.ville) : ""}</span>${tagOrange(p)}</span></div>`).join("")}</div>
+      <button class="btn-noir moyen${restaurer ? "" : " danger"}" id="sel-ok">${mot} ${n} commerce${n > 1 ? "s" : ""}</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+    $("#sel-ok", f).onclick = async () => {
+      const b = $("#sel-ok", f); b.disabled = true; b.textContent = restaurer ? "Restauration…" : "Archivage…";
+      try {
+        for (let i = 0; i < P0.length; i += 400) {   // tout ou rien par paquet de 400 (limite Firestore : 500)
+          const lot = db.batch();
+          P0.slice(i, i + 400).forEach(p => lot.update(db.doc("fidProgrammes/" + p.id), restaurer ? { arch: false, maj: FV.serverTimestamp() } : { arch: true, actif: false, archiveLe: FV.serverTimestamp(), maj: FV.serverTimestamp() }));
+          await lot.commit();
+        }
+        await Promise.all(P0.map(p => journal(restaurer ? "restauration" : "suppression", restaurer ? "Commerce restauré (sélection)" : "Commerce supprimé (archivé, sélection)", p).catch(() => {})));
+        f.remove(); toast(`${n} commerce${n > 1 ? "s" : ""} ${restaurer ? "restauré" : "archivé"}${n > 1 ? "s" : ""}`);
+        selAdmin = null; progsAdmin = []; adminAccueil();
+      } catch (e) { b.disabled = false; b.textContent = `${mot} ${n} commerce${n > 1 ? "s" : ""}`; erreur(e); }
+    };
   }
   async function adminPaiements() {
     try { await chargerAdmin(); } catch (e) { erreur(e); }

@@ -464,3 +464,24 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 #m-suites .ligne .lien { flex: none; padding: 8px 2px; }
 .bq-toutes { margin-top: 0; }
 .bq-toutes .lien { font-size: inherit; text-decoration: underline; color: var(--vert-fonce); }
+/* ☑️ « Mes commerces » : sélection de plusieurs commerces (archiver / restaurer) */
+.sel-tete { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; color: var(--gris); padding: 0 4px; }
+.sel-tete > span:last-child { display: flex; gap: 16px; }
+.sel-tete .lien { font-size: 14px; white-space: nowrap; }
+.ecran.nav.avec-sel { padding-bottom: calc(190px + var(--bas)); }
+.sel-note { margin-top: -4px; color: #8A3B00; }
+.sel-ligne { width: 100%; background: none; border-left: 0; border-right: 0; border-top: 0; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.carte.liste .sel-ligne:last-child { border-bottom: 0; }
+.sel-ligne .rond { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #C9D2CD; display: grid; place-items: center; }
+.sel-ligne.on .rond { background: var(--vert-fonce); border-color: var(--vert-fonce); }
+.sel-ligne.orange.on .rond { background: #C2410C; border-color: #C2410C; }
+.sel-ligne.orange .txt b, .sel-recap .orange .txt b { color: #C2410C; }
+.barre-sel { position: fixed; left: 50%; transform: translateX(-50%); width: calc(100% - 24px); max-width: 456px; bottom: calc(92px + var(--bas)); z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 10px 10px 18px; border-radius: 20px; background: var(--blanc); box-shadow: 0 10px 30px rgba(0,0,0,.16); font-size: 15px; }
+.barre-sel .btn-noir { width: auto; padding: 12px 18px; display: inline-flex; align-items: center; gap: 8px; }
+.barre-sel .btn-noir:disabled { opacity: .4; }
+.avert-orange { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; background: #FFF1E6; color: #8A3B00; font-size: 13.5px; line-height: 1.4; }
+.avert-orange .ic { flex: none; margin-top: 1px; }
+.sel-recap { max-height: 38vh; overflow-y: auto; padding-top: 2px; padding-bottom: 2px; }
+.sel-recap .ligne:last-child { border-bottom: 0; }
+.sel-ligne .txt .tag, .sel-recap .txt .tag { margin-top: 5px; }
