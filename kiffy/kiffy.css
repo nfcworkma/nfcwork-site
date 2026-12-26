@@ -355,6 +355,7 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 
 .chargement { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--vert); }
 .chargement .logo-kiffy { font-size: 64px; animation: pulse 1.2s ease-in-out infinite; }
+.chargement .charge-essai { position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); text-align: center; font-size: 14px; font-weight: 600; color: rgba(10,10,10,.6); }
 @keyframes pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
@@ -461,3 +462,5 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 .plan-envoi { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding: 10px 12px; border-radius: 14px; background: var(--menthe); color: var(--vert-fonce); font-size: 13px; line-height: 1.4; }
 .plan-envoi .ic { flex: none; margin-top: 1px; }
 #m-suites .ligne .lien { flex: none; padding: 8px 2px; }
+.bq-toutes { margin-top: 0; }
+.bq-toutes .lien { font-size: inherit; text-decoration: underline; color: var(--vert-fonce); }

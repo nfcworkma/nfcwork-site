@@ -79,6 +79,10 @@
   // identifiant de ce navigateur (au hasard, gardé sur le téléphone) : un téléphone ne peut pas se parrainer lui-même
   const appareil = () => { let a = lsGet("nfcwork-appareil"); if (!/^[A-Za-z0-9_-]{12,64}$/.test(a)) { a = rid(24); lsSet("nfcwork-appareil", a); } return a; };
   const REF = (v => /^[A-Z2-9]{6}$/.test(v) ? v : "")(String(qs.get("ref") || "").toUpperCase());
+  // 🏬 plaque scannée (lien de la plaque posée dans une boutique : /f/<commerce>?pl=KF-XXXX) → la boutique est notée sur la nouvelle carte
+  const PL = (v => /^KF-[A-Z0-9]{4,8}$/.test(v) ? v : "")(String(qs.get("pl") || "").toUpperCase());
+  const boutiqueFn = cid => fetch("https://europe-west1-nfcwork-espace.cloudfunctions.net/kiffyCarteBoutique", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data: { cid, plaque: PL } }), keepalive: true }).catch(() => {});
   // permis : « Autorisé » / « Bloqué » par NFC WORK, sinon pack Pro (même règle que le serveur)
   const packDe = p => { const k = p.kiffy || {}, ok = v => ["essentiel", "pro", "standard"].includes(v); return ok(p.pack) ? p.pack : ok(k.pack) ? k.pack : k.formule && k.formule !== "pack" ? "standard" : ""; };
   const parrainOn = p => !!p && p.parrainActif === true && (p.parrainAcces === "autorise" ? true : p.parrainAcces === "bloque" ? false : packDe(p) === "pro");
@@ -655,6 +659,7 @@
         try { await commit([carteW(Object.assign(naissance ? { anniv: enc(naissance.slice(5)) } : {}, champs)), ficheW]); }
         catch (x) { if (x && x.status === 409) throw x; console.warn("fiche client refusée, carte seule", x && x.body); await commit(carteW(champs)); }   // règles anciennes : la carte seule, comme avant
         lsSet("nfcwork-fid-" + pid, cid);
+        if (PL) boutiqueFn(cid);   // sans attendre : la carte s'ouvre tout de suite, même si cet appel échoue
         let sc = null; try { sc = JSON.parse(sessionStorage.getItem(SCAN) || "null"); } catch (e) {}
         if (sc && sc.pid === pid && Date.now() - sc.t < 10 * 60000) { await pointCaisse(cid, sc.w, sc.j); return; }
         // 🤝 venu par un lien de parrainage : on le déclare (« en attente » jusqu'à sa 1re visite, aucun point maintenant)
