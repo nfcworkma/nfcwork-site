@@ -157,9 +157,18 @@
   const rgbCss = a => `rgb(${a.join(" ")})`;
   // prénom tel qu'écrit par le client, avec une majuscule au début de chaque partie (« fatima-zahra » → « Fatima-Zahra ») ; l'arabe reste tel quel
   const prenomAffiche = v => String(v || "").trim().replace(/\s+/g, " ").replace(/(^|[\s-])(\p{Ll})/gu, (m, a, b) => a + b.toLocaleUpperCase("fr")) || "Client";
+  // 🎁 récompense prête : cadre crème, texte chocolat, cadeau turquoise ; « remise de -20 % » si la récompense est un pourcentage
+  function bravoJeff(p) {
+    const pc = (String(p.recompense || "").match(/-?\s?\d+(?:[.,]\d+)?\s?%/) || [""])[0].replace(/^-\s/, "-").replace(/\s?%$/, "\u00a0%");
+    const col = /^#[0-9a-f]{6}$/i.test(p.couleur || "") ? p.couleur : "#06b8bb";
+    return `<div class="jbravo" role="status"><svg viewBox="-.66 -.66 1.32 1.32" aria-hidden="true"><g transform="translate(0 .06)"><rect x="-.42" y="-.08" width=".84" height=".5" fill="${col}"/><rect x="-.5" y="-.3" width="1" height=".24" fill="${col}"/>
+      <rect x="-.07" y="-.3" width=".14" height=".72" fill="#FBF4EA"/><rect x="-.5" y="-.21" width="1" height=".08" fill="#FBF4EA"/>
+      <path d="M0-.3L-.28-.52-.3-.36Z M0-.3L.28-.52.3-.36Z" fill="none" stroke="${col}" stroke-width=".09" stroke-linejoin="round"/></g></svg>
+      <span>${pc ? `Bravo ! Votre remise de ${esc(pc)} est prête. Montrez cette carte à la caisse.` : `Bravo ! Votre récompense est prête : ${esc(p.recompense)}. Montrez cette carte à la caisse.`}</span></div>`;
+  }
   function carteWallet(k, p, c, obj, pts, nouveau) {
     const fond = rgbDe(/^#[0-9a-f]{6}$/i.test(p.couleur || "") ? p.couleur : "#1e90ff"), pale = clairRgb(fond);
-    const txt = pale ? [20, 20, 20] : [255, 255, 255], lbl = pale ? [70, 70, 70] : [255, 255, 255].map((v, i) => Math.round(v * 0.72 + fond[i] * 0.28));
+    const txt = pale ? [20, 20, 20] : [255, 255, 255], lbl = pale ? [60, 60, 60] : mixRgb(fond, [0, 0, 0], 0.72);   // étiquettes foncées : lisibles en plein jour
     const u = unite(p), pret = pts >= obj, n = Math.min(obj, pts), reste = obj - n, logo = logoSrc(p);
     const uniteN = q => q === 1 ? u.replace(/s$/, "") : u;
     // bandeau : même grille que le Worker (750 × 246), photo assombrie à la couleur du commerce
@@ -224,7 +233,7 @@
           : msg ? `<div class="msg ${msg[0]} jmsg">${msg[1]}</div>` : ""}
         ${badgeWallet(c, true)}
         ${voteBloc()}
-        ${pret ? `<div class="msg win">🎁 Bravo ! Votre récompense est prête : ${esc(p.recompense)}. Montrez cette carte à la caisse.</div>` : ""}
+        ${pret ? bravoJeff(p) : ""}
         ${carteWallet(k, p, c, obj, pts, nouveau)}
         ${p.lienAvis && !c.avisOk ? `<a class="avisbtn" href="${esc(p.lienAvis)}" target="_blank" rel="noopener">⭐ Laissez-nous un avis Google : <b>+1 point offert</b><small>Ensuite, montrez votre carte à la caisse.</small></a>` : ""}
         ${parrainBloc()}
