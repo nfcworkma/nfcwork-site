@@ -1148,7 +1148,7 @@
     $$("[data-om]").forEach(b => (b.onclick = () => { ongletMsg = b.dataset.om; ecranMessage(true); }));
     // « Messages » (barre du bas) touché alors qu'on est déjà dans Messages : retour sur Clients + Notification
     const m = $('.nav-bas a[href="#/message"]');
-    if (m) m.onclick = e => { e.preventDefault(); ongletMsg = "clients"; canalMsg = "notif"; ecranMessage(true); };
+    if (m) m.onclick = e => { e.preventDefault(); ongletMsg = "clients"; canalMsg = "notif"; magMsg = ""; ecranMessage(true); };
   };
   let nonLusT = 0;
   function majNonLus() {
@@ -1176,6 +1176,7 @@
   }
   // 📣 Message à tous : Notification (Wallet, inchangé), E-mail (Brevo, envoyé par le serveur) ou les deux
   let canalMsg = "notif";
+  let magMsg = "";   // 🏬 e-mail : "" = toutes les boutiques, sinon l'id d'un magasin (commerces en groupe avec magasins)
   const brouillonMsg = { t: "", x: "", image: "" };
   // code du gérant tapé au clavier (pas Face ID), vérifié ici PUIS par le serveur ; le code d'un employé est refusé
   function codeGerantPour(aide) {
@@ -1203,11 +1204,15 @@
   const idEnvoi = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 
   async function ecranMessage(deja) {
-    if (!deja) { ongletMsg = "clients"; canalMsg = "notif"; }   // chaque ouverture de Messages : Clients + Notification
+    if (!deja) { ongletMsg = "clients"; canalMsg = "notif"; magMsg = ""; }   // chaque ouverture de Messages : Clients + Notification
     if (!deja && !(await pinGerant())) return aller("#/accueil");
     if (avecMagasins() && ongletMsg === "equipe") return ecranMessagesEquipe();
     const bloque = P.kiffy && P.kiffy.promo === false, pid = P.id;
     const notif = canalMsg !== "email", mail = canalMsg !== "notif";
+    // 🏬 choix de la boutique : e-mail seul, commerces en groupe avec magasins (Jeff de Bruges) ; les autres ne voient rien de nouveau
+    const choixBq = canalMsg === "email" && avecMagasins() && magActifs().length > 0;
+    if (!choixBq || (magMsg && !magActifs().some(m => m.id === magMsg))) magMsg = "";   // autre commerce, magasin désactivé…
+    const nomBq = magMsg ? nomMag(magMsg) : "", deBq = n => (/^[aeiouyàâéèêîïôû]/i.test(n) ? "d’" : "de ") + n;   // « d’Al Melia », « de Centre Ville »
     const maxT = notif ? 60 : 90, maxX = notif ? 300 : 2000;
     brouillonMsg.t = brouillonMsg.t.slice(0, maxT); brouillonMsg.x = brouillonMsg.x.slice(0, maxX);
     app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
@@ -1218,6 +1223,11 @@
           <button role="tab" data-c="notif" class="${canalMsg === "notif" ? "on" : ""}">${ic("bell", 16)}Notification</button>
           <button role="tab" data-c="email" class="${canalMsg === "email" ? "on" : ""}">${ic("mail", 16)}E-mail</button>
           <button role="tab" data-c="deux" class="${canalMsg === "deux" ? "on" : ""}">Les deux</button></div>
+        ${choixBq ? `<div class="titre-sect">Boutique</div>
+        <div class="carte liste choix-bq" id="m-bq" role="radiogroup" aria-label="Boutique">
+          ${[{ id: "", nom: "Toutes les boutiques" }, ...magActifs()].map(m => `<button class="ligne" role="radio" aria-checked="${m.id === magMsg}" data-bq="${esc(m.id)}"><span class="txt"><b>${esc(m.nom)}</b><span data-bqn="${esc(m.id)}">…</span></span>${m.id === magMsg ? S.coche(20, "#16C172") : ""}</button>`).join("")}
+        </div>
+        <div class="note-msg" style="margin-top:-6px">La boutique d’un client est celle de sa dernière visite.</div>` : ""}
         <div class="carte" style="display:flex;flex-direction:column;gap:12px">
           <label class="champ">${mail ? "Objet de l’e-mail" : "Titre"}<input id="m-t" maxlength="${maxT}" placeholder="Ce week-end chez nous" value="${esc(brouillonMsg.t)}"></label>
           <label class="champ">Message<textarea id="m-x" rows="${mail ? 5 : 3}" maxlength="${maxX}" placeholder="-20 % sur tous les cafés samedi et dimanche">${esc(brouillonMsg.x)}</textarea></label>
@@ -1233,13 +1243,14 @@
           <span class="muted" id="m-rep"></span><span class="obj" id="m-obj"></span></div>
           <iframe id="m-if" title="Aperçu de l’e-mail" sandbox="allow-same-origin" scrolling="no"></iframe></div>` : ""}
         ${notif ? `<div class="info-vert">${ic("bell", 18)}<span><b>${cartes.length}</b> client${cartes.length > 1 ? "s" : ""} recevront la notification (Apple et Google Wallet)</span></div>` : ""}
-        ${mail ? `<div class="info-vert" id="m-nb">${ic("mail", 18)}<span>Calcul des destinataires…</span></div><div class="note-msg" id="m-lim"></div>` : ""}
+        ${mail ? `<div class="info-vert" id="m-nb">${ic("mail", 18)}<span>Calcul des destinataires…</span></div><div class="note-msg" id="m-lim"></div><div id="m-suites"></div>` : ""}
         <p class="err" id="m-e"></p>
         ${mail ? `<button class="btn-clair" id="m-test" style="padding:13px" ${bloque ? "disabled" : ""}>${ic("send", 18)} M’envoyer un test</button>` : ""}
         <button class="btn-noir" id="m-go" ${bloque ? "disabled" : ""}>${S.envoyer}<span id="m-go-t">Envoyer</span></button>
       </div>${nav("message")}</div>`;
     brancherAdmin(); brancherSeg();
     $$("#m-canal [data-c]").forEach(b => (b.onclick = () => { if (canalMsg === b.dataset.c) return; canalMsg = b.dataset.c; ecranMessage(true); }));
+    $$("#m-bq [data-bq]").forEach(b => (b.onclick = () => { if (magMsg === b.dataset.bq) return; magMsg = b.dataset.bq; ecranMessage(true); }));
     let prep = null, modele = "";
     const val = () => ({ t: $("#m-t").value.trim(), x: $("#m-x").value.trim() });
     // « Envoyer à X clients » : e-mail = destinataires exacts (serveur) ; notification = cartes ; les deux = tous ceux qui recevront quelque chose
@@ -1263,11 +1274,26 @@
     if ($("#m-img-f")) $("#m-img-f").onchange = async e => { const fi = e.target.files[0]; if (!fi) return; try { brouillonMsg.image = await imagePromo(fi); ecranMessage(true); } catch (x) { toast("Image illisible ou trop lourde.", true); } };
     if ($("#m-img-x")) $("#m-img-x").onclick = () => { brouillonMsg.image = ""; ecranMessage(true); };
     // le serveur donne le nombre EXACT de destinataires (case cochée, pas désinscrits, une fois par adresse) et la limite du jour
-    if (mail) appel("kiffyEmailPreparer", { pid, objet: "__OBJET__", message: "__MESSAGE__", avecImage: true }).then(r => {
+    const pl = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+    if (mail) appel("kiffyEmailPreparer", { pid, objet: "__OBJET__", message: "__MESSAGE__", avecImage: true, mag: choixBq ? magMsg : "" }).then(r => {
       if (!$("#m-nb") || P.id !== pid) return;
       prep = r; modele = r.html;
-      $("#m-nb").innerHTML = `${ic("mail", 18)}<span><b>${r.destinataires}</b> client${r.destinataires > 1 ? "s" : ""} recevront l’e-mail <span class="muted">(ils ont accepté vos offres)</span></span>`;
-      $("#m-lim").textContent = `Limite du jour pour tous les commerces : ${r.restant} e-mail${r.restant > 1 ? "s" : ""} restant${r.restant > 1 ? "s" : ""} sur ${r.limite}.`;
+      if (choixBq && Array.isArray(r.boutiques)) {
+        const nb = { "": r.total || 0 }; r.boutiques.forEach(b => (nb[b.id] = b.n));
+        $$("[data-bqn]").forEach(x => { const n = nb[x.dataset.bqn] || 0; x.textContent = x.dataset.bqn ? pl(n, "client") : `${pl(n, "client")}${r.sansBoutique ? ` · dont ${r.sansBoutique} sans boutique connue` : ""}`; });
+      }
+      $("#m-nb").innerHTML = `${ic("mail", 18)}<span><b>${r.destinataires}</b> client${r.destinataires > 1 ? "s" : ""}${nomBq ? ` ${deBq(nomBq).startsWith("d’") ? "d’" : "de "}<b>${esc(nomBq)}</b>` : ""} recevront l’e-mail <span class="muted">(ils ont accepté vos offres)</span></span>`;
+      const pn = r.plan || { aujourdhui: Math.min(r.destinataires, r.restant), reste: Math.max(0, r.destinataires - r.restant), joursEnPlus: 0 };
+      $("#m-lim").innerHTML = `E-mails restants aujourd’hui : <b>${r.restant}</b> sur ${r.limite} <span class="muted">(pour tous les commerces)</span>.`
+        + (pn.reste ? `<div class="plan-envoi">${ic("calendar", 16)}<span>${pn.aujourdhui ? `Envoi réparti : <b>${pn.aujourdhui}</b> aujourd’hui, puis <b>${pn.reste}</b> à partir de demain à 10 h` : `Plus d’e-mail disponible aujourd’hui : cet envoi partira <b>demain à 10 h</b>`}${pn.joursEnPlus > 1 ? ` (sur ${pn.joursEnPlus} jours)` : ""}. Aucun client ne le reçoit deux fois.</span></div>` : "");
+      // envois répartis encore en cours, avec « Arrêter »
+      $("#m-suites").innerHTML = (r.suites || []).length ? `<div class="titre-sect">Envois en cours</div><div class="carte liste">${r.suites.map(x => `<div class="ligne"><span class="txt"><b>« ${esc(x.objet)} »</b><span>${x.magNom ? esc(x.magNom) + " · " : ""}${pl(x.envoyes, "envoyé")} · ${x.reste} restant${x.reste > 1 ? "s" : ""}, suite demain à 10 h</span></span><button class="lien danger" data-stop="${esc(x.id)}">Arrêter</button></div>`).join("")}</div>` : "";
+      $$("[data-stop]").forEach(b => (b.onclick = async () => {
+        if (!(await confirmer("Arrêter cet envoi ?", "Les e-mails pas encore partis sont annulés. Ceux déjà envoyés restent envoyés.", "Arrêter l’envoi", true))) return;
+        b.disabled = true;
+        try { const a = await appel("kiffyEmailArreter", { pid, envoiId: b.dataset.stop }); toast(`Envoi arrêté : ${pl(a.annules, "e-mail")} annulé${a.annules > 1 ? "s" : ""}`, true); ecranMessage(true); }
+        catch (e) { b.disabled = false; toast(e.message || "Impossible d’arrêter. Réessayez.", true); }
+      }));
       $("#m-rep").textContent = "Réponses vers : " + r.reponse;
       if (r.expediteur) { $("#m-de-nom").textContent = r.expediteur.nom; $("#m-de-mail").textContent = `<${r.expediteur.email}>`; }
       $("#m-go-t").textContent = libGo();
@@ -1291,10 +1317,12 @@
       if (!t && !x) { $("#m-e").textContent = "Écrivez un titre ou un message."; return; }
       if (mail && !prep) { $("#m-e").textContent = "Patientez : calcul des destinataires…"; return; }
       if (mail && !prep.destinataires) { $("#m-e").textContent = "Aucun client n’a encore accepté de recevoir vos offres par e-mail."; return; }
-      if (mail && prep.destinataires > prep.restant) { $("#m-e").textContent = `Limite du jour atteinte : il reste ${prep.restant} e-mail${prep.restant > 1 ? "s" : ""} aujourd’hui pour tous les commerces, et cet envoi en demande ${prep.destinataires}. Réessayez demain.`; return; }
-      const parts = [notif ? `${cartes.length} client${cartes.length > 1 ? "s" : ""} recevront la notification dans leur Wallet.` : "", mail ? `${prep.destinataires} client${prep.destinataires > 1 ? "s" : ""} recevront l’e-mail « ${t} ».` : ""].filter(Boolean);
+      if (mail && prep.limite <= 0) { $("#m-e").textContent = "Les e-mails promo sont arrêtés pour le moment. Contactez NFC WORK."; return; }
+      const pn = mail && prep.plan ? prep.plan : { reste: 0 };
+      const parts = [notif ? `${cartes.length} client${cartes.length > 1 ? "s" : ""} recevront la notification dans leur Wallet.` : "",
+        mail ? `${prep.destinataires} client${prep.destinataires > 1 ? "s" : ""}${nomBq ? " " + deBq(nomBq) : ""} recevront l’e-mail « ${t} »${pn.reste ? (pn.aujourdhui ? ` : ${pn.aujourdhui} aujourd’hui, ${pn.reste} à partir de demain à 10 h` : ` à partir de demain à 10 h (plus d’e-mail disponible aujourd’hui)`) : ""}.` : ""].filter(Boolean);
       if (mail && prep.expediteur) parts.push(`Expéditeur : ${prep.expediteur.nom} <${prep.expediteur.email}>.`);
-      if (!(await confirmer("Envoyer à tous les clients ?", parts.join(" "), libGo()))) return;
+      if (!(await confirmer(nomBq ? `Envoyer aux clients ${deBq(nomBq)} ?` : "Envoyer à tous les clients ?", parts.join(" "), libGo()))) return;
       let code = "";
       if (mail && !(code = await codeGerantPour("Envoi des e-mails : tapez le code du gérant"))) return;
       b.disabled = true;
@@ -1308,7 +1336,7 @@
           const [oa, og] = await Promise.all([a, g]);
           res.notif = oa || og;
         })());
-        if (mail) travaux.push(appel("kiffyEmailEnvoyer", { pid, envoiId: idEnvoi(), objet: t, message: x, image: brouillonMsg.image || "", code: code === "admin" ? "" : code })
+        if (mail) travaux.push(appel("kiffyEmailEnvoyer", { pid, envoiId: idEnvoi(), objet: t, message: x, image: brouillonMsg.image || "", code: code === "admin" ? "" : code, mag: choixBq ? magMsg : "", etaler: true })
           .then(r => (res.mail = r)).catch(e => (res.mailErr = e.message || "Envoi impossible. Réessayez.")));
         await Promise.all(travaux);
       } catch (e) { res.notif = false; }
@@ -1316,12 +1344,12 @@
       if (notif && !mail && !res.notif) { $("#m-e").textContent = "Envoi impossible. Réessayez."; return; }
       if (mail && res.mailErr && !notif) { $("#m-e").textContent = res.mailErr; return; }
       const ligne = (ok, txt) => `<div class="kv"><span style="display:flex;align-items:center;gap:10px"><span style="width:18px;display:grid;place-items:center">${ok ? S.coche(17, "#16C172") : ic("alert-triangle", 16)}</span><span>${txt}</span></span></div>`;
-      const f = feuille(`<h2>Envoi terminé</h2><div class="resultat-envoi">
+      const f = feuille(`<h2>${res.mail && res.mail.reste ? "Envoi lancé" : "Envoi terminé"}</h2><div class="resultat-envoi">
         ${notif ? ligne(res.notif, res.notif ? "Notification envoyée" : "Notification : échec") : ""}
-        ${mail ? (res.mail ? `${ligne(true, `<b>${res.mail.envoyes}</b> e-mail${res.mail.envoyes > 1 ? "s" : ""} envoyé${res.mail.envoyes > 1 ? "s" : ""}`)}${ligne(!res.mail.echecs, `<b>${res.mail.echecs}</b> échec${res.mail.echecs > 1 ? "s" : ""}`)}${res.mail.deja ? `<div class="petit">Cet envoi était déjà parti : rien n’a été renvoyé.</div>` : ""}`
+        ${mail ? (res.mail ? `${ligne(true, `<b>${res.mail.envoyes}</b> e-mail${res.mail.envoyes > 1 ? "s" : ""} envoyé${res.mail.envoyes > 1 ? "s" : ""}`)}${ligne(!res.mail.echecs, `<b>${res.mail.echecs}</b> échec${res.mail.echecs > 1 ? "s" : ""}`)}${res.mail.reste ? ligne(true, `<b>${res.mail.reste}</b> e-mail${res.mail.reste > 1 ? "s" : ""} partiront ${esc(res.mail.quand || "demain à 10 h")}${res.mail.joursEnPlus > 1 ? ` (sur ${res.mail.joursEnPlus} jours)` : ""}`) : ""}${res.mail.deja ? `<div class="petit">Cet envoi était déjà parti : rien n’a été renvoyé.</div>` : ""}`
           : ligne(false, esc(res.mailErr || "E-mail : échec"))) : ""}</div>
         <button class="btn-noir moyen" data-fermer>OK</button>`);
-      if (res.notif || (res.mail && res.mail.envoyes)) { brouillonMsg.t = ""; brouillonMsg.x = ""; brouillonMsg.image = ""; $("[data-fermer]", f).addEventListener("click", () => ecranMessage(true)); }
+      if (res.notif || (res.mail && (res.mail.envoyes || res.mail.reste))) { brouillonMsg.t = ""; brouillonMsg.x = ""; brouillonMsg.image = ""; $("[data-fermer]", f).addEventListener("click", () => ecranMessage(true)); }
     };
   }
 
