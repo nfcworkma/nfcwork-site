@@ -194,6 +194,51 @@ body.fond-jeff{--accent:#5FBFC2;--on-accent:#1E0F0B;background:#2A1410;overflow-
 /* badges officiels Apple / Google (fichiers dans /assets/wallet) ; texte de secours si le badge manque */
 .wbadge{display:block;width:max-content;margin:4px auto 16px;text-decoration:none;-webkit-tap-highlight-color:transparent}.wbadge img{display:block;height:52px;width:auto}.wbadge span{display:none}
 .wbadge.sans{display:flex;align-items:center;gap:8px;background:#000;color:#fff;border-radius:12px;padding:13px 22px;border:1px solid #3c4043;font-size:15.5px}.wbadge.sans img{display:none}.wbadge.sans span{display:inline}
+/* 📲 Android : « Ajouter ma carte à l'écran », Google Wallet en petit, aide en images */
+.ecran{display:flex;flex-direction:column;align-items:center;gap:8px;margin:2px 0 18px}
+.ecran-btn{min-height:58px;font-size:17px;font-weight:700;border-radius:18px;gap:10px;letter-spacing:-.1px;box-shadow:0 14px 30px -14px color-mix(in srgb,var(--accent) 85%,transparent)}
+.ecran-btn svg{width:24px;height:24px;flex:none}
+.ecran-btn:active{transform:scale(.985)}
+.wpetit{display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);text-decoration:none;padding:6px 12px;border-radius:12px;-webkit-tap-highlight-color:transparent}
+.wpetit img{width:18px;height:18px;display:block}
+.fond-jeff .wpetit{color:rgb(255 236 222/.78)}
+.ecran-aide{position:fixed;inset:0;z-index:50;background:rgb(0 0 0/.55);display:flex;align-items:flex-end;justify-content:center;animation:eafond .2s ease both}
+.ea-feuille{width:100%;max-width:520px;max-height:94vh;overflow:auto;background:#fff;color:#1c1c1e;border-radius:26px 26px 0 0;padding:10px 18px calc(18px + env(safe-area-inset-bottom));
+  font-family:-apple-system,system-ui,Roboto,"Segoe UI",sans-serif;animation:eamonte .3s cubic-bezier(.2,.9,.3,1) both}
+.ea-poignee{width:40px;height:5px;border-radius:3px;background:#d1d1d6;margin:0 auto 14px}
+.ea-feuille h2{margin:0 0 4px;font-size:21px;letter-spacing:-.3px;color:#1c1c1e}
+.ea-feuille>p{margin:0 0 14px;color:#6c6c70;font-size:15px;line-height:1.4}
+.ea-feuille ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.ea-feuille li{display:grid;grid-template-columns:120px 1fr;gap:14px;align-items:center;background:#f2f2f7;border-radius:18px;padding:10px}
+.ea-feuille li>span{font-size:15px;line-height:1.35;color:#1c1c1e}
+.ea-feuille li>span>i{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--ea);color:#fff;font-style:normal;font-weight:700;font-size:13px;margin-right:7px;vertical-align:1px}
+.ea-ill{position:relative;height:100px;border-radius:14px;background:#fff;border:1px solid #e1e1e6;overflow:hidden;color:#3a3a3c;font-size:10px}
+.ea-page{position:absolute;inset:30px 10px 30px;background:repeating-linear-gradient(#ececf1 0 7px,transparent 7px 15px)}
+.ea-barre{position:absolute;left:0;right:0;height:28px;background:#f2f2f7;display:flex;align-items:center;gap:7px;padding:0 8px 0 6px}
+.ea-barre.haut{top:0}.ea-barre.bas{bottom:0}
+.ea-url{flex:1;min-width:0;overflow:hidden;white-space:nowrap;background:#fff;border-radius:8px;height:17px;display:flex;align-items:center;padding:0 7px;color:#8e8e93;font-size:9px}
+.ea-cible{position:relative;flex:none;width:21px;height:21px;border-radius:50%;display:grid;place-items:center;font-size:14px;line-height:1;background:#fff;box-shadow:0 0 0 2.5px var(--ea)}
+.ea-cible::after{content:"👆";position:absolute;left:-17px;top:16px;font-size:16px}
+.ea-barre.bas .ea-cible::after{top:-20px}
+.ea-menu{position:absolute;right:6px;top:6px;left:12px;background:#fff;border-radius:10px;box-shadow:0 4px 16px rgb(0 0 0/.16);padding:3px 0}
+.ea-menu div{padding:3.5px 8px;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ea-menu .on{background:color-mix(in srgb,var(--ea) 15%,#fff);font-weight:700;box-shadow:inset 3px 0 0 var(--ea);overflow:visible;position:relative}
+.ea-menu .on::after{content:"👆";position:absolute;right:4px;top:5px;font-size:15px}
+.ea-voile{background:#8e8e93}
+.ea-dial{position:absolute;left:7px;right:7px;top:8px;background:#fff;border-radius:12px;padding:7px 8px;box-shadow:0 6px 18px rgb(0 0 0/.25)}
+.ea-app{display:flex;align-items:center;gap:6px;font-size:10px}
+.ea-app img,.ea-app span{width:22px;height:22px;border-radius:6px;object-fit:contain;background:#fff;flex:none;display:grid;place-items:center;color:#fff;font-weight:700;font-size:12px;box-shadow:0 0 0 1px #e5e5ea}
+.ea-app b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ea-dial small{display:block;margin:4px 0 5px;color:#6c6c70;font-size:8.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ea-btns{display:flex;justify-content:flex-end;align-items:center;gap:6px;font-size:8.5px;font-weight:600;color:#8e8e93;white-space:nowrap}
+.ea-btns .on{color:#fff;background:var(--ea);border-radius:8px;padding:3px 8px;position:relative}
+.ea-btns .on{font-size:9.5px}.ea-btns .on::after{content:"👆";position:absolute;right:-3px;top:9px;font-size:15px}
+.ea-mini{position:absolute;left:10px;right:10px;top:34px;background:var(--ea);color:#fff;font-weight:700;font-size:10px;border-radius:10px;padding:8px 6px;text-align:center;box-shadow:0 0 0 3px color-mix(in srgb,var(--ea) 30%,#fff)}
+.ea-feuille .btn{margin-top:12px;background:#f2f2f7;color:#1c1c1e;border:0}
+.ea-feuille .btn.primary{background:var(--ea);color:#fff}
+@keyframes eafond{from{opacity:0}}
+@keyframes eamonte{from{transform:translateY(40px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.ecran-aide,.ea-feuille{animation:none}}
 .gwallet{display:flex;align-items:center;justify-content:center;gap:10px;background:#000;color:#fff;border-radius:999px;padding:13px 18px;margin:0 auto 14px;max-width:320px;text-decoration:none;font-size:15.5px;border:1px solid #3c4043}.gwallet svg{width:26px;height:26px}.gwallet b{font-weight:700}
 </style>
 </head>
@@ -202,6 +247,6 @@ body.fond-jeff{--accent:#5FBFC2;--on-accent:#1E0F0B;background:#2A1410;overflow-
 <script src="/assets/js/qrgen.js"></script>
 <script src="/assets/js/wallet-config.js?v=1"></script>
 <script src="/assets/js/preavis.js?v=2"></script>
-<script src="/f/fid.js?v=20"></script>
+<script src="/f/fid.js?v=21"></script>
 </body>
 </html>
