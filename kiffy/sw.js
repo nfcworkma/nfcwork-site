@@ -2,7 +2,7 @@
    Toujours le réseau d'abord (les nouveautés arrivent tout de suite), la copie en cache si hors ligne.
    Firebase / Google / le Worker Wallet ne passent jamais par ce cache.
    La coque est mise en cache SANS le « ?v= » : hors ligne, la dernière copie sert quelle que soit la version. */
-const CACHE = "kiffy-v18";
+const CACHE = "kiffy-v19";
 const COQUE = ["./", "index.html", "installer.html", "kiffy.css", "kiffy-admin.js", "kiffy.js", "manifest.webmanifest", "icones/kiffy-192.png", "icones/kiffy-512.png",
   "../assets/js/jsQR.js", "../espace/config.js", "../assets/js/config.js", "../assets/js/wallet-config.js"];
 // le SDK Firebase (version figée, donc identique pour toujours) : gardé aussi, pour que l'app s'ouvre sans réseau

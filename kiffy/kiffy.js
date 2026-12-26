@@ -385,13 +385,14 @@
     if (!rafraichissement && scanActif) { scanActif(); scanActif = null; scanWeb = false; }
     const h = location.hash.replace(/^#\/?/, "") || "", [r, a] = h.split("/");
     if (!rafraichissement && h !== routeActuelle) { routePrecedente = routeActuelle; routeActuelle = h; }
+    if (r !== "fiches") fiches = null;   // ✉️ Base clients : rien ne reste en mémoire hors de l'écran
     document.body.classList.remove("sombre");
     document.body.classList.toggle("vue-admin", !!vueAdmin);
     if (!rafraichissement) app.scrollTop = 0;   // nouvel écran : on repart du haut
     if (!user) return ecranConnexion();
     if (estAdmin && !vueAdmin) {
       if (!adminOuvert()) return rafraichissement ? null : ecranVerrouAdmin();
-      if (!amorceGroupesFaite) amorcerGroupes().catch(e => console.warn("amorce groupes", e));
+      if (!amorceGroupesFaite) amorcerGroupes().catch(e => console.warn("amorce groupes", e)).then(() => amorcerEmails()).catch(e => console.warn("amorce e-mails", e));
       if (r === "voir" && a) { ouvrirCommerce(a, true); location.hash = "#/accueil"; return; }
       if (rafraichissement) return;
       if (r === "admin" && ADM && ADM.route(h.split("/").slice(1).map(x => decodeURIComponent(x)))) return;
@@ -416,8 +417,10 @@
     }
     if (rafraichissement && (r === "scanner" || r === "message" || r === "equipe" || r === "mode")) return;   // ne pas couper la caméra / la saisie
     if (rafraichissement && r === "reglages") return ecranReglages(true);
+    if (rafraichissement && r === "fiches") return fiches ? ecranFiches(true) : undefined;
     switch (r) {
       case "clients": return ecranClients();
+      case "fiches": return ecranFiches();
       case "scanner": return ecranScanner();
       case "client": return ecranClient(a);
       case "message": return ecranMessage();
@@ -605,6 +608,19 @@
       const z = $("#pg", f);
       const fin = clavier(z, { titre: "Code du gérant", aide: "Pour continuer, tapez le code du gérant", annuler: "Annuler", face: faceOk(), auto: faceOk(),
         surCode: async (c, face) => { if (!face && (await quiEst(c)) !== "gerant") return false; dernierPinGerant = Date.now(); fin(); f.remove(); ok(true); return true; } });
+      z.addEventListener("annule", () => { fin(); f.remove(); ok(false); });
+    });
+  }
+
+  // ✉️ données personnelles des clients (Base clients, export CSV) : le code du gérant à CHAQUE fois, sans Face ID
+  // (sur les téléphones des magasins, le visage enregistré peut être celui d'un employé) ; le code d'un employé est refusé.
+  function codeGerantStrict(aide) {
+    if (vueAdmin) return Promise.resolve(true);   // espace NFC WORK : déjà ouvert par son propre verrou
+    return new Promise(ok => {
+      const f = feuille(`<div id="pgs"></div>`, { pin: true, noir: true, bloque: true });
+      const z = $("#pgs", f);
+      const fin = clavier(z, { titre: "Code du gérant", aide: aide || "Tapez le code du gérant", note: "Le code d’un employé ne fonctionne pas ici.", annuler: "Annuler", face: false, auto: false,
+        surCode: async c => { if ((await quiEst(c)) !== "gerant") return false; fin(); f.remove(); ok(true); return true; } });
       z.addEventListener("annule", () => { fin(); f.remove(); ok(false); });
     });
   }
@@ -1039,7 +1055,7 @@
     if ($("#suppr")) $("#suppr").onclick = async () => {
       if (!(await pinGerant())) return;
       if (!(await confirmer("Supprimer cette carte ?", `La carte de ${c.nom} et ses ${pts} ${u} seront effacés. Impossible d’annuler.`, "Supprimer", true))) return;
-      try { await db.doc("fidCartes/" + c.id).delete(); toast("Carte supprimée"); aller("#/clients"); } catch (e) { erreur(e); }
+      try { await db.doc("fidCartes/" + c.id).delete(); db.doc("fidClients/" + c.id).delete().catch(() => {}); toast("Carte supprimée"); aller("#/clients"); } catch (e) { erreur(e); }
     };
   }
 
@@ -1055,6 +1071,7 @@
     const detail = c => { const t = ms(c.lastAt); return `${progression(c)} · ${!t ? "nouveau client" : Date.now() - t < 864e5 && new Date(t).toDateString() === new Date().toDateString() ? "dernière visite aujourd’hui" : ilya(t)}`; };
     app.innerHTML = `${bandeauAdmin()}<div class="ecran nav"><div class="titre-page"><h1>Clients</h1><p>${cartes.length} carte${cartes.length > 1 ? "s" : ""}</p></div>
       <div class="page" style="gap:12px">
+        <a class="carte lien-fiches" href="#/fiches"><span class="ico">${ic("id", 22)}</span><span class="txt"><b>Base clients</b><span>Noms, e-mails, dates de naissance · export Excel</span></span>${ic("lock", 16, "color:#8A938E")}${S.chev()}</a>
         <label class="recherche">${S.loupe}<input id="rq" placeholder="Prénom ou téléphone" value="${esc(recherche)}" autocomplete="off"></label>
         <div class="puces">${[["tous", "Tous"], ["cadeau", `${S.cadeau(14, "currentColor")} Cadeau prêt · ${n("cadeau")}`], ["absents", `${ic("zzz", 16)} Absents · ${n("absents")}`], ["anniv", `${ic("cake", 16)} · ${n("anniv")}`]].map(([k, t]) => `<button class="puce${filtre === k ? " on" : ""}" data-f="${k}">${t}</button>`).join("")}</div>
         <div class="carte liste">${L.length ? L.slice(0, 200).map(c => `<a class="ligne" href="#/client/${esc(c.id)}"><span class="av">${esc(initiale(c.nom))}</span><span class="txt"><b>${esc(c.nom)}</b><span>${esc(detail(c))}</span></span>${statut(c)}</a>`).join("") : `<div class="vide">${cartes.length ? "Aucun client ne correspond." : "Pas encore de clients : ils s’inscrivent en scannant la plaque Kiffy."}</div>`}</div>
@@ -1062,6 +1079,64 @@
     brancherAdmin();
     $$("[data-f]").forEach(b => (b.onclick = () => { filtre = b.dataset.f; ecranClients(); }));
     $("#rq").oninput = e => { recherche = e.target.value; const pos = e.target.selectionStart; ecranClients(); const r = $("#rq"); r.focus(); r.setSelectionRange(pos, pos); };
+  }
+
+  /* ================= ✉️ BASE CLIENTS (gérant seulement, code du gérant à chaque ouverture) ================= */
+  // fidClients/{cid} : prénom, nom, e-mail, date de naissance, accord pour les offres (+ date). Les anciens clients n'ont pas de fiche :
+  // ils apparaissent quand même (prénom et téléphone de leur carte).
+  let fiches = null, rechFiche = "", filtreFiche = "tous";
+  const telLisible = t => { const d = String(t || "").replace(/\D/g, "").slice(-9); return d.length === 9 ? ("0" + d).replace(/(\d{2})(?=\d)/g, "$1 ") : String(t || ""); };
+  const dateFr = v => { const t = typeof v === "string" ? Date.parse(v.length === 10 ? v + "T12:00:00" : v) : ms(v); return t ? new Date(t).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }) : ""; };
+  const lignesFiches = () => cartes.map(c => ({ c, f: fiches.get(c.id) || null })).sort((a, b) => ms(b.c.createdAt) - ms(a.c.createdAt) || String(a.c.nom).localeCompare(String(b.c.nom)));
+  const surFiches = () => /^fiches/.test(location.hash.replace(/^#\/?/, ""));
+  async function ecranFiches(deja) {
+    if (!deja) {
+      fiches = null;
+      if (!(await codeGerantStrict("Base clients : tapez le code du gérant"))) return remplacer("#/clients");
+      if (!surFiches()) return;   // parti ailleurs pendant la saisie
+      app.innerHTML = `${bandeauAdmin()}<div class="ecran"><div class="barre"><a class="retour" href="#/clients" data-remplacer aria-label="Retour">${S.retour()}</a><span class="t">Base clients</span></div><div class="page"><div class="carte"><div class="vide">Chargement…</div></div></div></div>`;
+      let m;
+      try {
+        const q = vueAdmin ? db.collection("fidClients").where("pid", "==", P.id) : db.collection("fidClients").where("ownerEmail", "==", String(user.email).toLowerCase()).where("pid", "==", P.id);
+        const s = await q.get();
+        m = new Map(s.docs.map(d => [d.id, d.data()]));
+      } catch (e) { erreur(e); return remplacer("#/clients"); }
+      if (!surFiches()) return;
+      fiches = m;
+    }
+    const L = lignesFiches(), nOffres = L.filter(x => x.f && x.f.offresEmail && x.f.email).length, nMail = L.filter(x => x.f && x.f.email).length;
+    const F = { tous: () => true, offres: x => x.f && x.f.offresEmail && x.f.email, mail: x => x.f && x.f.email, anciens: x => !x.f };
+    const q = rechFiche.trim().toLowerCase(), qd = q.replace(/\D/g, "");
+    const V = L.filter(F[filtreFiche]).filter(({ c, f }) => !q || [c.nom, f && f.nom, f && f.email].some(v => String(v || "").toLowerCase().includes(q)) || (qd.length >= 3 && String(c.tel || "").replace(/\D/g, "").includes(qd)));
+    const ligne = ({ c, f }) => {
+      const nomC = f ? `${f.prenom || c.nom} ${f.nom || ""}`.trim() : c.nom;
+      const infos = [telLisible(c.tel), f && f.email, f && f.naissance ? "🎂 " + dateFr(f.naissance) : ""].filter(Boolean);
+      return `<div class="ligne fiche"><span class="av">${esc(initiale(nomC))}</span><span class="txt"><b>${esc(nomC)}</b>${infos.map(t => `<span>${esc(t)}</span>`).join("")}</span>
+        ${!f ? `<span class="tag gris">Ancien</span>` : f.offresEmail && f.email ? `<span class="tag vert">${ic("mail", 13)} Offres</span>` : ""}</div>`;
+    };
+    app.innerHTML = `${bandeauAdmin()}<div class="ecran" style="padding-bottom:30px"><div class="barre"><a class="retour" href="#/clients" data-remplacer aria-label="Retour">${S.retour()}</a><span class="t">Base clients</span></div>
+      <div class="page" style="gap:12px">
+        <div class="fiches-stats"><div><b>${L.length}</b><span>client${L.length > 1 ? "s" : ""}</span></div><div><b>${nMail}</b><span>avec e-mail</span></div><div class="vert"><b>${nOffres}</b><span>acceptent les offres</span></div></div>
+        <button class="btn-noir moyen" id="fx-csv">${ic("download", 18, "color:#16C172")} Exporter en CSV (Excel)</button>
+        <label class="recherche">${S.loupe}<input id="fq" placeholder="Nom, e-mail ou téléphone" value="${esc(rechFiche)}" autocomplete="off"></label>
+        <div class="puces">${[["tous", "Tous"], ["offres", `${ic("mail", 15)} Offres · ${nOffres}`], ["mail", `E-mail · ${nMail}`], ["anciens", `Anciens · ${L.length - L.filter(x => x.f).length}`]].map(([k, t]) => `<button class="puce${filtreFiche === k ? " on" : ""}" data-ff="${k}">${t}</button>`).join("")}</div>
+        <div class="carte liste">${V.length ? V.slice(0, 300).map(ligne).join("") : `<div class="vide">${L.length ? "Aucun client ne correspond." : "Pas encore de clients."}</div>`}</div>
+        ${V.length > 300 ? `<div class="muted" style="font-size:12.5px;text-align:center">300 premiers affichés · l’export contient tout.</div>` : ""}
+        <div class="muted" style="font-size:12px;line-height:1.45;padding:0 4px">« Ancien » : client inscrit avant le nouveau formulaire (prénom et téléphone seulement). « Offres » : il a coché la case pour recevoir vos offres par e-mail. Ces informations sont réservées au gérant : ne les partagez pas.</div>
+      </div></div>`;
+    brancherAdmin();
+    $$("[data-ff]").forEach(b => (b.onclick = () => { filtreFiche = b.dataset.ff; ecranFiches(true); }));
+    $("#fq").oninput = e => { rechFiche = e.target.value; const pos = e.target.selectionStart; ecranFiches(true); const r = $("#fq"); r.focus(); r.setSelectionRange(pos, pos); };
+    $("#fx-csv").onclick = async () => {
+      if (!(await codeGerantStrict("Export : tapez le code du gérant"))) return;
+      if (!fiches) return;
+      // Excel (FR) : point-virgule, BOM UTF-8 (accents), téléphone avec espaces (le 0 reste), cellules « =+-@ » neutralisées
+      const sur = v => { const t = String(v == null ? "" : v); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; };
+      const lignes = [["Prénom", "Nom", "Téléphone", "E-mail", "Date de naissance", "Offres par e-mail", "Date de l'accord", "Inscription", "Visites", "Points", "Dernière visite"]];
+      lignesFiches().forEach(({ c, f }) => lignes.push([f ? f.prenom || c.nom : c.nom, f ? f.nom : "", telLisible(c.tel), (f && f.email) || "", f && f.naissance ? dateFr(f.naissance) : "",
+        f && f.offresEmail && f.email ? "Oui" : "Non", f && f.offresEmail && f.email ? dateFr(f.offresDate) : "", dateFr(c.createdAt), c.total || 0, c.points || 0, ms(c.lastAt) ? dateFr(c.lastAt) : ""].map(sur)));
+      await csv(lignes, `clients-${slugify(P.nom || P.id) || P.id}-${new Date().toISOString().slice(0, 10)}.csv`);
+    };
   }
 
   /* ================= MESSAGE À TOUS ================= */
@@ -2009,7 +2084,7 @@
   const magsDe = noms => { const out = []; noms.forEach(n => { let id = slugify(n).slice(0, 24) || "magasin"; for (let i = 2; out.some(m => m.id === id); i++) id = slugify(n).slice(0, 22) + "-" + i; out.push({ id, nom: String(n).slice(0, 40), actif: true }); }); return out; };
   // nouvelle carte pour une autre ville : copie du design et des règles (jamais des clients, de l'abonnement ni de la plaque)
   const CHAMPS_COPIE = ["metier", "couleur", "logoData", "logoPng", "logo", "fondMetier", "type", "unite", "objectif", "recompense", "dhParPoint", "minMontant", "plafondCommande", "plafondJour", "paliers", "annivPoints",
-    "modeClient", "modeEmploye", "employes", "delaiH", "annivAuto", "annivMessage", "cadeauAnniv", "pack", "parrainAcces", "parrainTampons", "parrainBonus", "parrainPlafond", "lienAvis"];
+    "modeClient", "modeEmploye", "employes", "delaiH", "annivAuto", "annivMessage", "cadeauAnniv", "pack", "parrainAcces", "parrainTampons", "parrainBonus", "parrainPlafond", "lienAvis", "emailMode"];
   async function creerVille(src, { nom, ville, magasins: mags, groupe, id: idVoulu }) {
     if (!src || !src.ownerEmail) throw new Error("Carte d’origine introuvable.");
     let id = idVoulu || slugify(nom);
@@ -2041,6 +2116,19 @@
   // 👥 Jeff de Bruges (une seule fois, à l'ouverture de l'espace NFC WORK) : groupe, magasins de Rabat, carte de Kénitra
   const AMORCE_GROUPES = [{ cle: "groupe-jdb-1", rabat: "jeef-de-bruges-rabat", groupe: { id: "jeff-de-bruges", nom: "Jeff de Bruges" },
     magasins: ["Marjane Hay Riad", "Al Melia", "Centre Ville"], ville: "Rabat", nouvelle: { id: "jeff-de-bruges-kenitra", nom: "JEFF DE BRUGES KÉNITRA", ville: "Kénitra", magasins: ["Kénitra"] } }];
+  // ✉️ e-mail obligatoire à l'inscription pour Jeff de Bruges Rabat et Kénitra (une seule fois ; ensuite réglable dans « Modifier la carte »)
+  const AMORCE_EMAILS = { cle: "email-jdb-1", pids: ["jeef-de-bruges-rabat", "jeff-de-bruges-kenitra"], mode: "obligatoire" };
+  async function amorcerEmails() {
+    const ref = db.doc("kiffyAdmin/amorces"), fait = await ref.get().catch(() => null);
+    if (fait && fait.exists && fait.data()[AMORCE_EMAILS.cle]) return;
+    let tous = true;
+    for (const pid of AMORCE_EMAILS.pids) {
+      const d = await db.doc("fidProgrammes/" + pid).get({ source: "server" }).catch(() => null);
+      if (!d || !d.exists) { tous = false; continue; }
+      if (!d.data().emailMode) { await d.ref.update({ emailMode: AMORCE_EMAILS.mode }); journal("reglages", "E-mail du client à l’inscription : obligatoire", { id: pid, nom: d.data().nom }); }
+    }
+    if (tous) await ref.set({ [AMORCE_EMAILS.cle]: true }, { merge: true });
+  }
   let amorceGroupesFaite = false;
   async function amorcerGroupes() {
     if (amorceGroupesFaite) return; amorceGroupesFaite = true;
@@ -2077,6 +2165,7 @@
       fond: ex ? ex.fondMetier || "" : "", fondPerso: fp0 && fp0.png ? { png: fp0.png, jpg: fp0.jpg || "", deja: true } : null, type: ex && ex.type === "montant" ? "montant" : "visites", objectif: ex ? objectif(ex) : 10, rec: ex ? ex.recompense || "" : "", unite: ex ? ex.unite || "" : "",
       on: { wallet: k0.wallet !== false, anniv: ex ? ex.annivAuto !== false : true, relance: k0.relance !== false, avis: ex ? !!ex.lienAvis : false, employes: ex ? !!ex.employes : true, proche: ex ? !!(ex.lieux && ex.lieux.length) : true, promo: k0.promo !== false, essai: ex ? !!ex.essai : false },
       lienAvis: ex ? ex.lienAvis || "" : "", lieux: ex && Array.isArray(ex.lieux) ? ex.lieux : [], formule: k0.formule || "standard",
+      emailMode: ex && ["facultatif", "obligatoire"].includes(ex.emailMode) ? ex.emailMode : "off",
       ancien: !!(ex && ex.kiffy && k0.formule !== "pack"), pack: PACKS_KIFFY[k0.pack] ? k0.pack : "pro", periode: k0.periode || "mois", offre: ex ? !!k0.offreFinAnnee : offreDispo()
     };
     if (!s.rec) s.rec = METIERS[s.metier].rec;
@@ -2106,7 +2195,10 @@
           <div style="font-size:13px;font-weight:700">Récompense</div><div class="choix rec" id="rc"></div>
           <label class="champ" style="font-weight:600">Autre récompense<input id="rc-x" maxlength="80" value="${esc(s.rec)}"></label></section>
         <section class="section" style="gap:2px"><b style="margin-bottom:8px">6 · Fonctions à activer</b><div id="op"></div></section>
-        <section class="section" style="gap:10px"><b>7 · ${PRIX ? "Abonnement et plaque" : "Plaque"}</b>
+        <section class="section" style="gap:10px"><b>7 · E-mail du client à l’inscription</b>
+          <div class="seg" id="em-mode"><button data-em="off">Désactivé</button><button data-em="facultatif">Facultatif</button><button data-em="obligatoire">Obligatoire</button></div>
+          <small class="muted" style="font-size:12px" id="em-aide"></small></section>
+        <section class="section" style="gap:10px"><b>8 · ${PRIX ? "Abonnement et plaque" : "Plaque"}</b>
           ${PRIX ? (s.ancien ? `<div class="kv" style="font-size:14px"><span>Formule actuelle (conservée)</span><b>${s.formule === "offre" ? "Offre fin d’année 2025" : "Standard"} · ${esc(k0.mensuel || TARIF.mensuel)} DH / mois</b></div>
             <div class="muted" style="font-size:12.5px">Ce commerce garde son tarif actuel. Les packs Essentiel / Pro sont pour les nouveaux abonnements.</div>`
           : `<div class="seg" id="ab-pack"><button data-pk="essentiel">Essentiel</button><button data-pk="pro">Pro · parrainage</button></div>
@@ -2135,6 +2227,8 @@
       $$(".seg [data-t]").forEach(b => b.classList.toggle("on", b.dataset.t === s.type));
       $$("#ab-pack [data-pk]").forEach(b => b.classList.toggle("on", b.dataset.pk === s.pack));
       $$("#ab-per [data-per]").forEach(b => b.classList.toggle("on", b.dataset.per === s.periode));
+      $$("#em-mode [data-em]").forEach(b => b.classList.toggle("on", b.dataset.em === s.emailMode));
+      $("#em-aide").textContent = s.emailMode === "off" ? "Le formulaire ne demande pas l’e-mail." : `Champ e-mail ${s.emailMode} + case « J’accepte de recevoir les offres… » (jamais cochée d’avance).`;
       if ($("#ab-prix")) {
         const pk = PACKS_KIFFY[s.pack], per = PERIODES_KIFFY[s.periode];
         $("#ab-prix").textContent = `${pk.nom} · ${pk[s.periode]} DH / ${per.court}`;
@@ -2173,6 +2267,7 @@
     $$(".seg [data-t]").forEach(b => (b.onclick = () => { s.type = b.dataset.t; s.objectif = s.type === "montant" ? 200 : 10; s.unite = s.type === "montant" ? "points" : METIERS[s.metier].u; dessine(); }));
     $$("#ab-pack [data-pk]").forEach(b => (b.onclick = () => { s.pack = b.dataset.pk; dessine(); }));
     $$("#ab-per [data-per]").forEach(b => (b.onclick = () => { s.periode = b.dataset.per; dessine(); }));
+    $$("#em-mode [data-em]").forEach(b => (b.onclick = () => { s.emailMode = b.dataset.em; dessine(); }));
     if ($("#ab-offre")) $("#ab-offre").onchange = e => { s.offre = e.target.checked; dessine(); };
     $("#pl-scan").onclick = async () => { const c = await scannerPlaque(); if (!c) return; s.plaque = c; $("#pl-txt").innerHTML = `<b>Plaque ${esc(c)}</b> · sera liée à la création`; $("#pl-scan").textContent = "Changer"; };
     dessine();
@@ -2196,6 +2291,7 @@
                 ...(ex && k0.formule === "pack" ? {} : { offreFinAnnee: !!s.offre, installation: s.offre ? OFFRE_FIN_ANNEE.prix : 0, debutAbo: s.offre ? OFFRE_FIN_ANNEE.debutAbo : moisCle() }) }), ...(ex && ex.kiffy && ex.kiffy.cree ? {} : { cree: FV.serverTimestamp() }) },
         maj: FV.serverTimestamp()
       };
+      if ((ex && ["facultatif", "obligatoire"].includes(ex.emailMode) ? ex.emailMode : "off") !== s.emailMode) data.emailMode = s.emailMode;   // écrit seulement s'il change
       if (!s.ancien) data.pack = s.pack;   // nouvel abonnement : le pack choisi donne ses fonctions (modifiable ensuite dans la fiche)
       // Apple Wallet n'accepte que le PNG : logoPng toujours fabriqué à partir du logo (comme l'Espace)
       if (data.logoData && !/^data:image\/png;base64,/.test(data.logoPng || "")) { try { const bl = await (await fetch(data.logoData)).blob(); data.logoPng = (await lireLogo(new File([bl], "logo", { type: bl.type }))).png; } catch (x) {} }
@@ -2214,7 +2310,7 @@
         else if (s.fondPerso) { if (String((fp0 || {}).ownerEmail || "").toLowerCase() !== email) await db.doc("fidFonds/" + id).update({ ownerEmail: email }); }
         else if (fp0) await db.doc("fidFonds/" + id).delete().catch(() => {});   // seulement si on a choisi une autre photo à la place
         if (ex && String(ex.ownerEmail || "").toLowerCase() !== email) {   // nouvel e-mail : cartes et employés suivent (comme l'Espace)
-          for (const col of ["fidCartes", "fidEmployes"]) { const q = await db.collection(col).where("pid", "==", id).get(); for (const d of q.docs) await d.ref.update({ ownerEmail: email }); }
+          for (const col of ["fidCartes", "fidEmployes", "fidClients"]) { const q = await db.collection(col).where("pid", "==", id).get(); for (const d of q.docs) await d.ref.update({ ownerEmail: email }); }
         }
         if (s.plaque) { try { await lierPlaque(s.plaque, id, data.nom); } catch (e) { erreur(e); } }
         if (!ex) {
