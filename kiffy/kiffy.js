@@ -1112,7 +1112,7 @@
       const nomC = f ? `${f.prenom || c.nom} ${f.nom || ""}`.trim() : c.nom;
       const infos = [telLisible(c.tel), f && f.email, f && f.naissance ? "🎂 " + dateFr(f.naissance) : ""].filter(Boolean);
       return `<div class="ligne fiche"><span class="av">${esc(initiale(nomC))}</span><span class="txt"><b>${esc(nomC)}</b>${infos.map(t => `<span>${esc(t)}</span>`).join("")}</span>
-        ${!f ? `<span class="tag gris">Ancien</span>` : f.offresEmail && f.email ? `<span class="tag vert">${ic("mail", 13)} Offres</span>` : ""}</div>`;
+        ${!f ? `<span class="tag gris">Ancien</span>` : f.offresEmail && f.email ? `<span class="tag vert">${ic("mail", 13)} Offres</span>` : f.desinscritLe ? `<span class="tag gris">Désinscrit</span>` : ""}</div>`;
     };
     app.innerHTML = `${bandeauAdmin()}<div class="ecran" style="padding-bottom:30px"><div class="barre"><a class="retour" href="#/clients" data-remplacer aria-label="Retour">${S.retour()}</a><span class="t">Base clients</span></div>
       <div class="page" style="gap:12px">
@@ -1142,7 +1142,7 @@
   /* ================= MESSAGE À TOUS ================= */
   // 👥 groupe / magasins : onglet « Équipe » (messages des employés à la Propriétaire) à côté du message Wallet aux clients
   let ongletMsg = "equipe";
-  const segMessages = actif => avecMagasins() ? `<div class="seg-msg" role="tablist"><button role="tab" data-om="equipe" aria-selected="${actif === "equipe"}">Équipe${msgNonLus ? `<i class="nb">${msgNonLus}</i>` : ""}</button><button role="tab" data-om="clients" aria-selected="${actif === "clients"}">Clients (Wallet)</button></div>` : "";
+  const segMessages = actif => avecMagasins() ? `<div class="seg-msg" role="tablist"><button role="tab" data-om="equipe" aria-selected="${actif === "equipe"}">Équipe${msgNonLus ? `<i class="nb">${msgNonLus}</i>` : ""}</button><button role="tab" data-om="clients" aria-selected="${actif === "clients"}">Clients</button></div>` : "";
   const brancherSeg = () => $$("[data-om]").forEach(b => (b.onclick = () => { ongletMsg = b.dataset.om; ecranMessage(true); }));
   let nonLusT = 0;
   function majNonLus() {
@@ -1168,40 +1168,146 @@
       if (nouveaux.length && !vueAdmin) { r = await appel("kiffyEquipeMessages", { pid: P.id, lus: nouveaux }).catch(() => null); msgNonLus = 0; const nb = $(".nav-bas i.nb"); if (nb) nb.remove(); const sb = $(".seg-msg i.nb"); if (sb) sb.remove(); }
     } catch (e) { if ($("#eq-l")) $("#eq-l").innerHTML = `<div class="vide" style="padding:10px 0">Messages indisponibles : vérifiez la connexion.</div>`; }
   }
+  // 📣 Message à tous : Notification (Wallet, inchangé), E-mail (Brevo, envoyé par le serveur) ou les deux
+  let canalMsg = "notif";
+  const brouillonMsg = { t: "", x: "", image: "" };
+  // code du gérant tapé au clavier (pas Face ID), vérifié ici PUIS par le serveur ; le code d'un employé est refusé
+  function codeGerantPour(aide) {
+    if (vueAdmin) return Promise.resolve("admin");
+    return new Promise(ok => {
+      const f = feuille(`<div id="pge"></div>`, { pin: true, noir: true, bloque: true });
+      const z = $("#pge", f);
+      const fin = clavier(z, { titre: "Code du gérant", aide: aide || "Tapez le code du gérant", note: "Le code d’un employé ne fonctionne pas ici.", annuler: "Annuler", face: false, auto: false,
+        surCode: async c => { if ((await quiEst(c)) !== "gerant") return false; fin(); f.remove(); ok(c); return true; } });
+      z.addEventListener("annule", () => { fin(); f.remove(); ok(""); });
+    });
+  }
+  // image de la promo : réduite sur le téléphone (1200 px, JPEG léger) avant l'envoi
+  async function imagePromo(fi) {
+    const url = URL.createObjectURL(fi);
+    try {
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+      const k = Math.min(1, 1200 / img.naturalWidth, 1600 / img.naturalHeight), L = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
+      const c = document.createElement("canvas"); c.width = L; c.height = H;
+      const x = c.getContext("2d"); x.fillStyle = "#FFFFFF"; x.fillRect(0, 0, L, H); x.drawImage(img, 0, 0, L, H);
+      for (const q of [0.84, 0.74, 0.62, 0.5]) { const d = c.toDataURL("image/jpeg", q); if (d.length * 0.75 < 640 * 1024) return d; }
+      throw new Error("lourde");
+    } finally { URL.revokeObjectURL(url); }
+  }
+  const idEnvoi = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+
   async function ecranMessage(deja) {
     if (!deja && !(await pinGerant())) return aller("#/accueil");
     if (avecMagasins() && ongletMsg === "equipe") return ecranMessagesEquipe();
-    const bloque = P.kiffy && P.kiffy.promo === false;
+    const bloque = P.kiffy && P.kiffy.promo === false, pid = P.id;
+    const notif = canalMsg !== "email", mail = canalMsg !== "notif";
+    const maxT = notif ? 60 : 90, maxX = notif ? 300 : 2000;
+    brouillonMsg.t = brouillonMsg.t.slice(0, maxT); brouillonMsg.x = brouillonMsg.x.slice(0, maxX);
     app.innerHTML = `${bandeauAdmin()}<div class="ecran nav">
       <div class="barre"><a class="retour" href="#/accueil" aria-label="Retour">${S.retour()}</a><span class="t">Message à tous les clients</span></div>
       <div class="page">${segMessages("clients")}
         ${bloque ? `<div class="pause">Les messages promo ne sont pas activés pour ce commerce. Contactez NFC WORK.</div>` : ""}
+        <div class="seg canal" id="m-canal" role="tablist" aria-label="Comment envoyer">
+          <button role="tab" data-c="notif" class="${canalMsg === "notif" ? "on" : ""}">${ic("bell", 16)}Notification</button>
+          <button role="tab" data-c="email" class="${canalMsg === "email" ? "on" : ""}">${ic("mail", 16)}E-mail</button>
+          <button role="tab" data-c="deux" class="${canalMsg === "deux" ? "on" : ""}">Les deux</button></div>
         <div class="carte" style="display:flex;flex-direction:column;gap:12px">
-          <label class="champ">Titre<input id="m-t" maxlength="60" placeholder="Ce week-end chez nous"></label>
-          <label class="champ">Message<textarea id="m-x" rows="3" maxlength="300" placeholder="-20 % sur tous les cafés samedi et dimanche"></textarea></label></div>
-        <div style="font-size:13px;font-weight:700;color:#5B665F;padding:0 4px">Aperçu sur l’iPhone du client</div>
-        <div class="apercu-tel"><div class="notif"><span class="ap" style="background:${esc(P.couleur || "#16C172")}">${logoHTML(P)}</span><span style="flex:1;min-width:0"><span class="tt">${esc(String(P.nom).toUpperCase())}<span>maintenant</span></span><span class="cc" id="m-ap"></span></span></div></div>
-        <div class="info-vert"><b>${cartes.length}</b> clients recevront la notification (Apple et Google Wallet)</div>
+          <label class="champ">${mail ? "Objet de l’e-mail" : "Titre"}<input id="m-t" maxlength="${maxT}" placeholder="Ce week-end chez nous" value="${esc(brouillonMsg.t)}"></label>
+          <label class="champ">Message<textarea id="m-x" rows="${mail ? 5 : 3}" maxlength="${maxX}" placeholder="-20 % sur tous les cafés samedi et dimanche">${esc(brouillonMsg.x)}</textarea></label>
+          ${notif && mail ? `<div class="note-msg" style="margin-top:-4px">Le même texte part en notification et par e-mail.</div>` : ""}
+          ${mail ? `<div class="img-promo" id="m-img">${brouillonMsg.image
+            ? `<img src="${brouillonMsg.image}" alt=""><span style="flex:1;font-size:14px;font-weight:600">Image de l’e-mail</span><button class="lien" id="m-img-x">Retirer</button>`
+            : `<label class="btn-clair img-ajout">${ic("camera", 18)} Ajouter une image <span class="muted">(facultatif)</span><input type="file" id="m-img-f" accept="image/*" hidden></label>`}</div>` : ""}
+        </div>
+        ${notif ? `<div class="titre-sect">Aperçu de la notification</div>
+        <div class="apercu-tel"><div class="notif"><span class="ap" style="background:${esc(P.couleur || "#16C172")}">${logoHTML(P)}</span><span style="flex:1;min-width:0"><span class="tt">${esc(String(P.nom).toUpperCase())}<span>maintenant</span></span><span class="cc" id="m-ap"></span></span></div></div>` : ""}
+        ${mail ? `<div class="titre-sect">Aperçu de l’e-mail</div>
+        <div class="apercu-mail"><div class="ent"><span><span class="muted">De :</span> <b>${esc(P.nom)}</b> <span class="muted">&lt;promo@nfcwork.ma&gt;</span></span>
+          <span class="muted" id="m-rep"></span><span class="obj" id="m-obj"></span></div>
+          <iframe id="m-if" title="Aperçu de l’e-mail" sandbox="allow-same-origin" scrolling="no"></iframe></div>` : ""}
+        ${notif ? `<div class="info-vert">${ic("bell", 18)}<span><b>${cartes.length}</b> client${cartes.length > 1 ? "s" : ""} recevront la notification (Apple et Google Wallet)</span></div>` : ""}
+        ${mail ? `<div class="info-vert" id="m-nb">${ic("mail", 18)}<span>Calcul des destinataires…</span></div><div class="note-msg" id="m-lim"></div>` : ""}
         <p class="err" id="m-e"></p>
+        ${mail ? `<button class="btn-clair" id="m-test" style="padding:13px" ${bloque ? "disabled" : ""}>${ic("send", 18)} M’envoyer un test</button>` : ""}
         <button class="btn-noir" id="m-go" ${bloque ? "disabled" : ""}>${S.envoyer}Envoyer</button>
       </div>${nav("message")}</div>`;
     brancherAdmin(); brancherSeg();
-    const ap = () => { const t = $("#m-t").value.trim(), x = $("#m-x").value.trim(); $("#m-ap").textContent = [t, x].filter(Boolean).join(" — ") || "Votre message apparaîtra ici"; };
+    $$("#m-canal [data-c]").forEach(b => (b.onclick = () => { if (canalMsg === b.dataset.c) return; canalMsg = b.dataset.c; ecranMessage(true); }));
+    let prep = null, modele = "";
+    const val = () => ({ t: $("#m-t").value.trim(), x: $("#m-x").value.trim() });
+    const ap = () => {
+      brouillonMsg.t = $("#m-t").value; brouillonMsg.x = $("#m-x").value;
+      const { t, x } = val();
+      if ($("#m-ap")) $("#m-ap").textContent = [t, x].filter(Boolean).join(" — ") || "Votre message apparaîtra ici";
+      if ($("#m-obj")) $("#m-obj").textContent = t || "Objet de l’e-mail";
+      if (modele && $("#m-if")) {
+        let html = modele.split("__OBJET__").join(esc(t || "Objet de l’e-mail")).split("__MESSAGE__").join(esc(x || "Votre message apparaîtra ici.").replace(/\n/g, "<br>"));
+        html = brouillonMsg.image ? html.split("__IMAGE__").join(brouillonMsg.image) : html.replace(/<img src="__IMAGE__"[^>]*>/, "");
+        const fr = $("#m-if");
+        fr.onload = () => { try { const dd = fr.contentDocument; fr.style.height = Math.max(420, dd.documentElement.scrollHeight) + "px"; $$("img", dd).forEach(i => i.addEventListener("load", () => (fr.style.height = Math.max(420, dd.documentElement.scrollHeight) + "px"))); } catch (e) {} };
+        fr.srcdoc = html;
+      }
+    };
     $("#m-t").oninput = ap; $("#m-x").oninput = ap; ap();
-    $("#m-go").onclick = async () => {
-      const t = $("#m-t").value.trim(), x = $("#m-x").value.trim(), b = $("#m-go");
-      if (!t && !x) { $("#m-e").textContent = "Écrivez un titre ou un message."; return; }
-      if (!(await confirmer("Envoyer à tous les clients ?", `${cartes.length} clients recevront ce message dans leur Wallet.`, "Envoyer"))) return;
+    if ($("#m-img-f")) $("#m-img-f").onchange = async e => { const fi = e.target.files[0]; if (!fi) return; try { brouillonMsg.image = await imagePromo(fi); ecranMessage(true); } catch (x) { toast("Image illisible ou trop lourde.", true); } };
+    if ($("#m-img-x")) $("#m-img-x").onclick = () => { brouillonMsg.image = ""; ecranMessage(true); };
+    // le serveur donne le nombre EXACT de destinataires (case cochée, pas désinscrits, une fois par adresse) et la limite du jour
+    if (mail) appel("kiffyEmailPreparer", { pid, objet: "__OBJET__", message: "__MESSAGE__", avecImage: true }).then(r => {
+      if (!$("#m-nb") || P.id !== pid) return;
+      prep = r; modele = r.html;
+      $("#m-nb").innerHTML = `${ic("mail", 18)}<span><b>${r.destinataires}</b> client${r.destinataires > 1 ? "s" : ""} recevront l’e-mail <span class="muted">(ils ont accepté vos offres)</span></span>`;
+      $("#m-lim").textContent = `Limite du jour pour tous les commerces : ${r.restant} e-mail${r.restant > 1 ? "s" : ""} restant${r.restant > 1 ? "s" : ""} sur ${r.limite}.`;
+      $("#m-rep").textContent = "Réponses vers : " + r.reponse;
+      if (r.bloque) $("#m-e").textContent = r.bloque;
+      ap();
+    }).catch(e => { if ($("#m-nb")) $("#m-nb").innerHTML = `${ic("alert-triangle", 18)}<span>Impossible de compter les destinataires. Vérifiez la connexion.</span>`; console.warn(e); });
+
+    if ($("#m-test")) $("#m-test").onclick = async () => {
+      const { t, x } = val(), b = $("#m-test");
+      if (!t || !x) { $("#m-e").textContent = "Écrivez l’objet et le message de l’e-mail."; return; }
       b.disabled = true; $("#m-e").textContent = "";
-      try {
-        const tok = await user.getIdToken(), h = { "Content-Type": "application/json", Authorization: "Bearer " + tok };
-        const a = APPLE_WS ? fetch(APPLE_WS + "/annonce", { method: "POST", headers: h, body: JSON.stringify({ pid: P.id, titre: t, texte: x }) }).then(r => r.ok).catch(() => false) : Promise.resolve(false);
-        const g = WALLET ? fetch(WALLET + "/google/message", { method: "POST", headers: h, body: JSON.stringify({ pid: P.id, titre: t, texte: x }) }).then(r => r.ok).catch(() => false) : Promise.resolve(false);
-        const [oa, og] = await Promise.all([a, g]);
-        if (!oa && !og) throw new Error("envoi");
-        toast("Message envoyé", true); $("#m-t").value = ""; $("#m-x").value = ""; ap();
-      } catch (e) { $("#m-e").textContent = "Envoi impossible. Réessayez."; }
+      try { const r = await appel("kiffyEmailTest", { pid, objet: t, message: x, image: brouillonMsg.image || "" }); toast("Test envoyé à " + r.a, true); }
+      catch (e) { $("#m-e").textContent = e.message || "Le test n’est pas parti. Réessayez."; }
       b.disabled = false;
+    };
+
+    $("#m-go").onclick = async () => {
+      const { t, x } = val(), b = $("#m-go");
+      $("#m-e").textContent = "";
+      if (mail && (!t || !x)) { $("#m-e").textContent = "Écrivez l’objet et le message de l’e-mail."; return; }
+      if (!t && !x) { $("#m-e").textContent = "Écrivez un titre ou un message."; return; }
+      if (mail && !prep) { $("#m-e").textContent = "Patientez : calcul des destinataires…"; return; }
+      if (mail && !prep.destinataires) { $("#m-e").textContent = "Aucun client n’a encore accepté de recevoir vos offres par e-mail."; return; }
+      if (mail && prep.destinataires > prep.restant) { $("#m-e").textContent = `Limite du jour atteinte : il reste ${prep.restant} e-mail${prep.restant > 1 ? "s" : ""} aujourd’hui pour tous les commerces, et cet envoi en demande ${prep.destinataires}. Réessayez demain.`; return; }
+      const parts = [notif ? `${cartes.length} client${cartes.length > 1 ? "s" : ""} recevront la notification dans leur Wallet.` : "", mail ? `${prep.destinataires} client${prep.destinataires > 1 ? "s" : ""} recevront l’e-mail « ${t} ».` : ""].filter(Boolean);
+      if (!(await confirmer("Envoyer à tous les clients ?", parts.join(" "), "Envoyer"))) return;
+      let code = "";
+      if (mail && !(code = await codeGerantPour("Envoi des e-mails : tapez le code du gérant"))) return;
+      b.disabled = true;
+      const res = {};
+      try {
+        const travaux = [];
+        if (notif) travaux.push((async () => {
+          const tok = await user.getIdToken(), h = { "Content-Type": "application/json", Authorization: "Bearer " + tok };
+          const a = APPLE_WS ? fetch(APPLE_WS + "/annonce", { method: "POST", headers: h, body: JSON.stringify({ pid, titre: t, texte: x }) }).then(r => r.ok).catch(() => false) : Promise.resolve(false);
+          const g = WALLET ? fetch(WALLET + "/google/message", { method: "POST", headers: h, body: JSON.stringify({ pid, titre: t, texte: x }) }).then(r => r.ok).catch(() => false) : Promise.resolve(false);
+          const [oa, og] = await Promise.all([a, g]);
+          res.notif = oa || og;
+        })());
+        if (mail) travaux.push(appel("kiffyEmailEnvoyer", { pid, envoiId: idEnvoi(), objet: t, message: x, image: brouillonMsg.image || "", code: code === "admin" ? "" : code })
+          .then(r => (res.mail = r)).catch(e => (res.mailErr = e.message || "Envoi impossible. Réessayez.")));
+        await Promise.all(travaux);
+      } catch (e) { res.notif = false; }
+      b.disabled = false;
+      if (notif && !mail && !res.notif) { $("#m-e").textContent = "Envoi impossible. Réessayez."; return; }
+      if (mail && res.mailErr && !notif) { $("#m-e").textContent = res.mailErr; return; }
+      const ligne = (ok, txt) => `<div class="kv"><span style="display:flex;align-items:center;gap:10px"><span style="width:18px;display:grid;place-items:center">${ok ? S.coche(17, "#16C172") : ic("alert-triangle", 16)}</span><span>${txt}</span></span></div>`;
+      const f = feuille(`<h2>Envoi terminé</h2><div class="resultat-envoi">
+        ${notif ? ligne(res.notif, res.notif ? "Notification envoyée" : "Notification : échec") : ""}
+        ${mail ? (res.mail ? `${ligne(true, `<b>${res.mail.envoyes}</b> e-mail${res.mail.envoyes > 1 ? "s" : ""} envoyé${res.mail.envoyes > 1 ? "s" : ""}`)}${ligne(!res.mail.echecs, `<b>${res.mail.echecs}</b> échec${res.mail.echecs > 1 ? "s" : ""}`)}${res.mail.deja ? `<div class="petit">Cet envoi était déjà parti : rien n’a été renvoyé.</div>` : ""}`
+          : ligne(false, esc(res.mailErr || "E-mail : échec"))) : ""}</div>
+        <button class="btn-noir moyen" data-fermer>OK</button>`);
+      if (res.notif || (res.mail && res.mail.envoyes)) { brouillonMsg.t = ""; brouillonMsg.x = ""; brouillonMsg.image = ""; $("[data-fermer]", f).addEventListener("click", () => ecranMessage(true)); }
     };
   }
 
@@ -2165,7 +2271,7 @@
       fond: ex ? ex.fondMetier || "" : "", fondPerso: fp0 && fp0.png ? { png: fp0.png, jpg: fp0.jpg || "", deja: true } : null, type: ex && ex.type === "montant" ? "montant" : "visites", objectif: ex ? objectif(ex) : 10, rec: ex ? ex.recompense || "" : "", unite: ex ? ex.unite || "" : "",
       on: { wallet: k0.wallet !== false, anniv: ex ? ex.annivAuto !== false : true, relance: k0.relance !== false, avis: ex ? !!ex.lienAvis : false, employes: ex ? !!ex.employes : true, proche: ex ? !!(ex.lieux && ex.lieux.length) : true, promo: k0.promo !== false, essai: ex ? !!ex.essai : false },
       lienAvis: ex ? ex.lienAvis || "" : "", lieux: ex && Array.isArray(ex.lieux) ? ex.lieux : [], formule: k0.formule || "standard",
-      emailMode: ex && ["facultatif", "obligatoire"].includes(ex.emailMode) ? ex.emailMode : "off",
+      emailMode: ex && ["facultatif", "obligatoire"].includes(ex.emailMode) ? ex.emailMode : "off", emailReponse: ex ? ex.emailReponse || "" : "",
       ancien: !!(ex && ex.kiffy && k0.formule !== "pack"), pack: PACKS_KIFFY[k0.pack] ? k0.pack : "pro", periode: k0.periode || "mois", offre: ex ? !!k0.offreFinAnnee : offreDispo()
     };
     if (!s.rec) s.rec = METIERS[s.metier].rec;
@@ -2197,7 +2303,9 @@
         <section class="section" style="gap:2px"><b style="margin-bottom:8px">6 · Fonctions à activer</b><div id="op"></div></section>
         <section class="section" style="gap:10px"><b>7 · E-mail du client à l’inscription</b>
           <div class="seg" id="em-mode"><button data-em="off">Désactivé</button><button data-em="facultatif">Facultatif</button><button data-em="obligatoire">Obligatoire</button></div>
-          <small class="muted" style="font-size:12px" id="em-aide"></small></section>
+          <small class="muted" style="font-size:12px" id="em-aide"></small>
+          <label class="champ" style="font-weight:600">E-mail de réponse aux promos<input id="em-rep" type="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="120" value="${esc(s.emailReponse)}" placeholder="${esc(s.email || "contact@commerce.ma")}"></label>
+          <small class="muted" style="font-size:12px">Quand un client répond à un e-mail promo, la réponse arrive ici. Vide = l’e-mail du gérant.</small></section>
         <section class="section" style="gap:10px"><b>8 · ${PRIX ? "Abonnement et plaque" : "Plaque"}</b>
           ${PRIX ? (s.ancien ? `<div class="kv" style="font-size:14px"><span>Formule actuelle (conservée)</span><b>${s.formule === "offre" ? "Offre fin d’année 2025" : "Standard"} · ${esc(k0.mensuel || TARIF.mensuel)} DH / mois</b></div>
             <div class="muted" style="font-size:12.5px">Ce commerce garde son tarif actuel. Les packs Essentiel / Pro sont pour les nouveaux abonnements.</div>`
@@ -2268,6 +2376,7 @@
     $$("#ab-pack [data-pk]").forEach(b => (b.onclick = () => { s.pack = b.dataset.pk; dessine(); }));
     $$("#ab-per [data-per]").forEach(b => (b.onclick = () => { s.periode = b.dataset.per; dessine(); }));
     $$("#em-mode [data-em]").forEach(b => (b.onclick = () => { s.emailMode = b.dataset.em; dessine(); }));
+    $("#em-rep").oninput = e => (s.emailReponse = e.target.value);
     if ($("#ab-offre")) $("#ab-offre").onchange = e => { s.offre = e.target.checked; dessine(); };
     $("#pl-scan").onclick = async () => { const c = await scannerPlaque(); if (!c) return; s.plaque = c; $("#pl-txt").innerHTML = `<b>Plaque ${esc(c)}</b> · sera liée à la création`; $("#pl-scan").textContent = "Changer"; };
     dessine();
@@ -2278,6 +2387,7 @@
       if (!s.nom.trim()) { err.textContent = "Écrivez le nom du commerce."; return; }
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "E-mail du gérant invalide."; return; }
       if (s.on.avis && !/^https:\/\//.test(s.lienAvis)) { err.textContent = "Collez le lien Google « laisser un avis » (https://…), ou désactivez Avis Google."; return; }
+      if (String(s.emailReponse || "").trim() && !/^[a-z0-9._%+'-]+@[a-z0-9-]+([.][a-z0-9-]+)*[.][a-z]{2,}$/.test(String(s.emailReponse).trim().toLowerCase())) { err.textContent = "E-mail de réponse aux promos invalide."; return; }
       b.disabled = true; b.textContent = "Enregistrement…";
       const m = METIERS[s.metier];
       const data = {
@@ -2292,6 +2402,8 @@
         maj: FV.serverTimestamp()
       };
       if ((ex && ["facultatif", "obligatoire"].includes(ex.emailMode) ? ex.emailMode : "off") !== s.emailMode) data.emailMode = s.emailMode;   // écrit seulement s'il change
+      const repMail = String(s.emailReponse || "").trim().toLowerCase();
+      if (repMail !== ((ex && ex.emailReponse) || "")) data.emailReponse = repMail;
       if (!s.ancien) data.pack = s.pack;   // nouvel abonnement : le pack choisi donne ses fonctions (modifiable ensuite dans la fiche)
       // Apple Wallet n'accepte que le PNG : logoPng toujours fabriqué à partir du logo (comme l'Espace)
       if (data.logoData && !/^data:image\/png;base64,/.test(data.logoPng || "")) { try { const bl = await (await fetch(data.logoData)).blob(); data.logoPng = (await lireLogo(new File([bl], "logo", { type: bl.type }))).png; } catch (x) {} }

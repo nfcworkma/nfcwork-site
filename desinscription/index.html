@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Se désinscrire des offres par e-mail</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#F2F2F7">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/img/icons/favicon-32.png">
+<style>
+  :root { --c: #16C172; --sur: #FFFFFF; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #F2F2F7; color: #1C1C1E; font: 17px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 440px; margin: 0 auto; padding: max(48px, env(safe-area-inset-top)) 18px 40px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .logo { width: 76px; height: 76px; border-radius: 20px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 22px rgba(0,0,0,.08); display: grid; place-items: center; overflow: hidden; font-weight: 800; font-size: 32px; }
+  .logo img { width: 100%; height: 100%; object-fit: contain; }
+  .logo.lettre { background: var(--c); color: var(--sur); }
+  .nom { font-weight: 700; font-size: 15px; color: #3A3A3C; margin-top: -6px; }
+  .carte { width: 100%; background: #FFFFFF; border-radius: 24px; padding: 26px 22px 22px; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 10px 30px rgba(0,0,0,.06); text-align: center; }
+  h1 { margin: 0 0 10px; font-size: 23px; line-height: 1.25; letter-spacing: -.01em; }
+  p { margin: 0; color: #6E6E73; font-size: 15.5px; }
+  button { margin-top: 22px; width: 100%; min-height: 54px; border: 0; border-radius: 16px; background: #1C1C1E; color: #FFFFFF; font: inherit; font-weight: 700; font-size: 17px; cursor: pointer; transition: transform .15s, opacity .2s; }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .55; }
+  .ok { width: 58px; height: 58px; border-radius: 50%; background: #E8F8EF; display: grid; place-items: center; margin: 0 auto 14px; }
+  .pied { font-size: 12.5px; color: #AEAEB2; }
+  .cache { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="logo lettre" id="logo" aria-hidden="true">·</div>
+  <div class="nom" id="nom">&nbsp;</div>
+  <div class="carte" id="carte"><h1>Un instant…</h1></div>
+  <div class="pied">Carte de fidélité Kiffy · NFC WORK</div>
+</main>
+<script>
+(() => {
+  "use strict";
+  const t = new URLSearchParams(location.search).get("t") || "";
+  // les fonctions NFC WORK ; sur ce Mac seulement (localhost), l'émulateur de test
+  const FN = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? `http://${location.hostname}:5001/demo-kiffy/europe-west1` : "https://europe-west1-nfcwork-espace.cloudfunctions.net";
+  const url = FN + "/kiffyDesinscription?t=" + encodeURIComponent(t);
+  const $ = s => document.querySelector(s), carte = $("#carte");
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const clair = hex => { const n = parseInt(String(hex).slice(1), 16), L = [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => (v /= 255) <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0); return (L + 0.05) / 0.05 > 1.05 / (L + 0.05); };
+  const coche = `<div class="ok"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#16C172" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>`;
+  const fini = (nom, test) => { carte.innerHTML = test
+    ? `${coche}<h1>Lien de test</h1><p>C’était un e-mail de test : personne n’a été désinscrit.</p>`
+    : `${coche}<h1>C’est fait</h1><p>Vous ne recevrez plus les offres de ${esc(nom)} par e-mail. Votre carte de fidélité reste active.</p>`; };
+  const erreur = m => { carte.innerHTML = `<h1>Lien non valide</h1><p>${esc(m || "Ce lien de désinscription n’est pas valide.")}</p>`; };
+  fetch(url, { cache: "no-store" }).then(r => r.json()).then(d => {
+    if (!d.ok) return erreur(d.erreur);
+    document.title = "Se désinscrire · " + d.nom;
+    document.documentElement.style.setProperty("--c", d.couleur || "#16C172");
+    document.documentElement.style.setProperty("--sur", clair(d.couleur || "#16C172") ? "#111111" : "#FFFFFF");
+    const lg = $("#logo");
+    if (d.logo) { lg.classList.remove("lettre"); lg.innerHTML = `<img src="${esc(d.logo)}" alt="">`; } else lg.textContent = (String(d.nom).trim()[0] || "K").toUpperCase();
+    $("#nom").textContent = d.nom;
+    if (d.deja) return fini(d.nom, false);
+    carte.innerHTML = `<h1>Ne plus recevoir les offres de ${esc(d.nom)} ?</h1><p>Vous ne recevrez plus ses e-mails. Votre carte de fidélité et vos visites ne changent pas.</p><button id="go">Me désinscrire</button>`;
+    $("#go").onclick = async () => {
+      const b = $("#go"); b.disabled = true; b.textContent = "Un instant…";
+      try { const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t }) }); const x = await r.json(); if (!x.ok) throw new Error(x.erreur); fini(d.nom, x.test); }
+      catch (e) { b.disabled = false; b.textContent = "Me désinscrire"; alert("La connexion a échoué. Réessayez."); }
+    };
+  }).catch(() => erreur("Connexion impossible. Réessayez dans un instant."));
+})();
+</script>
+</body>
+</html>

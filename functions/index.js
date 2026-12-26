@@ -802,3 +802,6 @@ exports.kiffyEquipeMessages = onCall({ region: REGION, maxInstances: 5 }, async 
   const messages = s.docs.map(d => { const x = d.data(); return { id: d.id, pid: x.pid, commerce: x.commerce, ville: x.ville, emp: x.emp, magasin: x.magasin, texte: x.texte, t: x.t.toMillis(), lu: x.lu === true || ids.has(d.id) }; });
   return { messages, nonLus: messages.filter(x => !x.lu).length };
 });
+
+/* ---------- 14) ✉️ promos par e-mail (Brevo) : voir emails.js ---------- */
+Object.assign(exports, require("./emails")({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer, mailDe, REGION }));
