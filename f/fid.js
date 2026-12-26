@@ -58,6 +58,14 @@
   // Google Wallet (serveur nfcwork-wallet) : bouton « Ajouter » + mise à jour des points
   const WALLET = String(window.NFCW_WALLET || "").replace(/\/+$/, "");
   const IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  // 📲 Android : la carte s'ajoute à l'écran d'accueil comme une application (iPhone : rien ne change)
+  const ANDROID = !IOS && /Android/i.test(navigator.userAgent);
+  const SW_OK = ANDROID && "serviceWorker" in navigator && window.isSecureContext;
+  if (SW_OK) navigator.serviceWorker.register("/f/sw.js", { scope: "/f/" }).catch(() => {});
+  let promptEcran = null, ecranCid = "", hlAffiche = false;
+  const enApp = () => ["standalone", "fullscreen", "minimal-ui"].some(m => matchMedia(`(display-mode: ${m})`).matches);
+  window.addEventListener("beforeinstallprompt", e => { if (!ANDROID) return; e.preventDefault(); promptEcran = e; });
+  window.addEventListener("appinstalled", () => { if (ANDROID && carte) { lsSet("nfcw-ecran-" + carte.id, "1"); if (app.querySelector(".ecran")) rendreCarte(); } });
   // Apple Wallet : le bouton n'apparaît que quand le serveur est configuré (certificat Apple en place)
   let APPLE = false;
   if (WALLET && IOS) fetch(WALLET + "/apple/etat").then(r => r.json()).then(j => { if (j && j.pret) { APPLE = true; if (carte && prog && app.querySelector(".qrbox, .wcarte") && !app.querySelector(".awallet")) rendreCarte(); } }).catch(() => {});
@@ -107,6 +115,7 @@
       // Android : l'icône doit être une vraie adresse https (une image en data: donne souvent juste l'initiale)
       const mm = String(p.logoData || "").match(/^data:(image\/(?:png|jpeg|webp));/);
       if (WALLET && p.id && mm) man.icons.unshift({ src: WALLET + "/logo/" + encodeURIComponent(p.id), sizes: "256x256", type: mm[1], purpose: "any" });
+      if (ecranCid) return;   // 📲 carte Android : vrai manifeste https (installerEcran)
       document.querySelectorAll('link[rel="manifest"]').forEach(m => m.remove());
       const lm = document.createElement("link"); lm.rel = "manifest"; lm.href = URL.createObjectURL(new Blob([JSON.stringify(man)], { type: "application/manifest+json" })); document.head.appendChild(lm);
     } catch (e) {}
@@ -229,17 +238,17 @@
       fondPage(k);
       const cree = msg && /\bcree\b/.test(msg[0]);
       app.innerHTML = `${fondHaut(k)}
-        ${cree ? `<div class="jcree"><span class="jcoche" aria-hidden="true">✓</span><h1>Carte créée !</h1><p>Ajoutez-la à votre Wallet</p>${msg[2] ? `<p class="jplus">${msg[2]}</p>` : ""}</div>`
+        ${cree ? `<div class="jcree"><span class="jcoche" aria-hidden="true">✓</span><h1>Carte créée !</h1><p>${ANDROID ? "Ajoutez-la à votre écran d’accueil" : "Ajoutez-la à votre Wallet"}</p>${msg[2] ? `<p class="jplus">${msg[2]}</p>` : ""}</div>`
           : msg ? `<div class="msg ${msg[0]} jmsg">${msg[1]}</div>` : ""}
         ${pret ? bravoJeff(p) : ""}
-        ${badgeWallet(c, true)}
+        ${ANDROID ? blocEcran(c) : badgeWallet(c, true)}
         ${voteBloc()}
         ${carteWallet(k, p, c, obj, pts, nouveau)}
         ${p.lienAvis && !c.avisOk ? `<a class="avisbtn" href="${esc(p.lienAvis)}" target="_blank" rel="noopener">⭐ Laissez-nous un avis Google : <b>+1 point offert</b><small>Ensuite, montrez votre carte à la caisse.</small></a>` : ""}
         ${parrainBloc()}
         ${p.modeClient === "caisse" ? `<div class="msg info">📱 À chaque visite : scannez le QR affiché sur le téléphone de la caisse, le point s’ajoute tout seul.</div>` : ""}
         <p class="tip">${esc(regle(p))}${p.guide ? "<br>" + p.guide.split(/\n+/).filter(Boolean).map(esc).join(" · ") : ""}</p>
-        <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez le bouton <b>Apple Wallet</b> : elle reste dans votre iPhone avec le logo" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : WALLET ? "touchez <b>Ajouter à Google Wallet</b> : elle reste dans votre téléphone avec le logo" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
+        <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez le bouton <b>Apple Wallet</b> : elle reste dans votre iPhone avec le logo" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : ANDROID ? astuceEcran(c) : WALLET ? "touchez <b>Ajouter à Google Wallet</b> : elle reste dans votre téléphone avec le logo" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
         ${pro ? `<div class="pro"><b>Espace commerçant</b><a class="btn primary" href="/espace/fidelite.html#c=${esc(c.id)}">Ouvrir cette carte (ajouter des points)</a></div>` : ""}
         ${pied}`;
       tenterAutoWallet();
@@ -247,7 +256,7 @@
     }
     app.innerHTML = `${brand(p)}
       ${msg ? `<div class="msg ${msg[0]}">${msg[1]}</div>` : ""}
-      ${badgeWallet(c)}
+      ${ANDROID ? blocEcran(c) : badgeWallet(c)}
       ${voteBloc()}
       ${pret ? `<div class="msg win">🎁 Bravo ! Votre récompense est prête : ${esc(p.recompense)}. Montrez cette carte à la caisse.</div>` : ""}
       <section class="card" aria-label="Carte fidélité">
@@ -261,7 +270,7 @@
       ${p.modeClient === "caisse" ? `<div class="msg info">📱 À chaque visite : scannez le QR affiché sur le téléphone de la caisse, le point s’ajoute tout seul.</div>` : ""}
       <div class="qrbox">${window.QRGEN.svg(SITE + "/f/?c=" + c.id, { marge: 1 })}<small>${p.modeClient === "caisse" ? "Code de votre carte (pour la récompense)" : "Montrez ce code à la caisse"}</small></div>
       <p class="tip">${esc(regle(p))}${p.guide ? "<br>" + p.guide.split(/\n+/).filter(Boolean).map(esc).join(" · ") : ""}</p>
-      <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez <b>Ajouter à Apple Wallet</b> : elle reste dans votre iPhone avec le logo" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : WALLET ? "touchez <b>Ajouter à Google Wallet</b> : elle reste dans votre téléphone avec le logo" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
+      <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez <b>Ajouter à Apple Wallet</b> : elle reste dans votre iPhone avec le logo" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : ANDROID ? astuceEcran(c) : WALLET ? "touchez <b>Ajouter à Google Wallet</b> : elle reste dans votre téléphone avec le logo" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
       ${pro ? `<div class="pro"><b>Espace commerçant</b><a class="btn primary" href="/espace/fidelite.html#c=${esc(c.id)}">Ouvrir cette carte (ajouter des points)</a></div>` : ""}
       ${pied}`;
     tenterAutoWallet();
@@ -289,7 +298,7 @@
     const cible = (prochain || l[l.length - 1]).points, pret = atteints[atteints.length - 1];
     app.innerHTML = `${brand(p)}
       ${msg ? `<div class="msg ${msg[0]}">${msg[1]}</div>` : ""}
-      ${badgeWallet(c)}
+      ${ANDROID ? blocEcran(c) : badgeWallet(c)}
       ${voteBloc()}
       ${pret ? `<div class="msg win">🎁 Bravo ! Votre cadeau est disponible : ${esc(pret.cadeau)}. Montrez cette carte à la caisse.</div>` : ""}
       <section class="card" aria-label="Carte fidélité">
@@ -302,7 +311,7 @@
         <p class="tip" style="margin:8px 0 0;text-align:left">1 point pour ${esc(p.dhParPoint || 10)} DH d’achat.</p></div>
       ${parrainBloc()}
       <div class="qrbox">${window.QRGEN.svg(SITE + "/f/?c=" + c.id, { marge: 1 })}<small>Montrez ce code à la caisse</small></div>
-      <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez <b>Ajouter à Apple Wallet</b>" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : WALLET ? "touchez <b>Ajouter à Google Wallet</b>" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
+      <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez <b>Ajouter à Apple Wallet</b>" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : ANDROID ? astuceEcran(c) : WALLET ? "touchez <b>Ajouter à Google Wallet</b>" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
       ${pro ? `<div class="pro"><b>Espace commerçant</b><a class="btn primary" href="/espace/fidelite.html#c=${esc(c.id)}">Ouvrir cette carte</a></div>` : ""}
       ${pied}`;
     tenterAutoWallet();
@@ -315,11 +324,117 @@
     if (APPLE) return `<a class="abtn awallet" href="${WALLET}/apple/pass?c=${encodeURIComponent(c.id)}" rel="noopener"><img src="/assets/wallet/apple-wallet-icon.png" alt="" width="34" height="34"><span>Ajouter à<b>Apple Wallet</b></span></a>`;
     return "";
   }
+  /* ---------- 📲 Android : « Ajouter ma carte à l'écran » ---------- */
+  const ecranFait = c => enApp() || lsGet("nfcw-ecran-" + c.id) === "1";
+  const astuceEcran = c => ecranFait(c) ? "elle est sur votre écran d’accueil, touchez son icône pour l’ouvrir" : "touchez <b>Ajouter ma carte à l’écran</b> : elle s’ouvre d’un geste, comme une appli";
+  function blocEcran(c) {
+    const fait = ecranFait(c);
+    const g = WALLET ? `<a class="wpetit" href="${WALLET}/google/save?c=${encodeURIComponent(c.id)}" rel="noopener"><img src="/assets/wallet/google-wallet-icon.svg" alt="" width="18" height="18">${fait ? "Ajouter à Google Wallet" : "ou Google Wallet"}</a>` : "";
+    if (fait) return g ? `<div class="ecran fait">${g}</div>` : "";
+    return `<div class="ecran"><button class="btn primary ecran-btn" type="button" data-ecran><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 8.6v6M9 11.6h6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>Ajouter ma carte à l’écran</button>${g}</div>`;
+  }
+  document.addEventListener("click", async e => {
+    if (e.target.closest("[data-ea-fermer]") || e.target.classList.contains("ecran-aide")) { const a = document.querySelector(".ecran-aide"); if (a) a.remove(); return; }
+    const b = e.target.closest("[data-ecran]"); if (!b || !carte) return;
+    if (promptEcran) {   // Chrome : la fenêtre d'installation, le client confirme
+      const pe = promptEcran; promptEcran = null;
+      try { await pe.prompt(); const r = await pe.userChoice; if (r && r.outcome === "accepted") { lsSet("nfcw-ecran-" + carte.id, "1"); rendreCarte(); } }
+      catch (x) { aideEcran(); }
+      return;
+    }
+    aideEcran();         // Samsung Internet, Firefox, Instagram… : 3 étapes en images
+  });
+  // 🖼️ les étapes en images, selon le navigateur
+  function aideEcran() {
+    const p = prog, c = carte, ua = navigator.userAgent, coul = /^#[0-9a-f]{6}$/i.test(p.couleur || "") ? p.couleur : "#1e90ff";
+    const nav = /Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|Snapchat|Line\//i.test(ua) ? "appli" : /SamsungBrowser/i.test(ua) ? "samsung" : /Firefox/i.test(ua) ? "firefox" : "chrome";
+    const nom = esc(String(p.nom || "votre commerce"));
+    const barre = (pos, ic) => `<div class="ea-ill"><div class="ea-page"></div><div class="ea-barre ${pos}"><span class="ea-url">nfcwork.ma</span><b class="ea-cible">${ic}</b></div></div>`;
+    const menu = (l, i) => `<div class="ea-ill"><div class="ea-page"></div><div class="ea-menu">${l.map((t, k) => `<div${k === i ? ' class="on"' : ""}>${t}</div>`).join("")}</div></div>`;
+    const logo = logoSrc(p) ? `<img src="${esc(logoSrc(p))}" alt="">` : `<span style="background:${coul}">${esc(Array.from(String(p.nom || "?").trim())[0] || "?")}</span>`;
+    const dialogue = (t, ok) => `<div class="ea-ill ea-voile"><div class="ea-dial"><div class="ea-app">${logo}<b>${nom}</b></div><small>${t}</small><div class="ea-btns"><span>Annuler</span><span class="on">${ok}</span></div></div></div>`;
+    const E = {
+      chrome: [[barre("haut", "⋮"), "Touchez <b>⋮</b> en haut à droite"],
+        [menu(["Nouvel onglet", "Historique", "Partager…", "Ajouter à l’écran d’accueil", "Paramètres"], 3), "Touchez <b>Ajouter à l’écran d’accueil</b> (ou <b>Installer l’application</b>)"],
+        [dialogue("Ajouter à l’écran d’accueil", "Installer"), "Confirmez avec <b>Installer</b>"]],
+      samsung: [[barre("bas", "≡"), "Touchez <b>≡</b> en bas à droite"],
+        [menu(["Favoris", "Historique", "Ajouter la page à", "Partager", "Paramètres"], 2), "Touchez <b>Ajouter la page à</b>"],
+        [menu(["Favoris", "Accès rapide", "Écran d’accueil"], 2), "Choisissez <b>Écran d’accueil</b>, puis <b>Ajouter</b>"]],
+      firefox: [[barre("haut", "⋮"), "Touchez <b>⋮</b> en haut à droite"],
+        [menu(["Nouvel onglet", "Favoris", "Partager", "Ajouter à l’écran d’accueil", "Paramètres"], 3), "Touchez <b>Ajouter à l’écran d’accueil</b>"],
+        [dialogue("Ajouter à l’écran d’accueil", "Ajouter"), "Confirmez avec <b>Ajouter</b>"]],
+      appli: [[barre("haut", "⋯"), "Touchez <b>⋯</b> en haut à droite"],
+        [menu(["Copier le lien", "Ouvrir dans Chrome", "Signaler"], 1), "Touchez <b>Ouvrir dans Chrome</b> (ou <b>Ouvrir dans le navigateur</b>)"],
+        [`<div class="ea-ill"><div class="ea-page"></div><div class="ea-mini">＋ Ajouter ma carte à l’écran</div></div>`, "Dans Chrome, touchez <b>Ajouter ma carte à l’écran</b>"]]
+    }[nav];
+    const chrome = nav === "appli" ? `<a class="btn primary" href="intent://${location.host}/f/?c=${encodeURIComponent(c.id)}#Intent;scheme=${location.protocol.replace(":", "")};package=com.android.chrome;end">Ouvrir dans Chrome</a>` : "";
+    const a = document.createElement("div"); a.className = "ecran-aide"; a.setAttribute("role", "dialog"); a.setAttribute("aria-modal", "true"); a.setAttribute("aria-label", "Ajouter ma carte à l’écran");
+    a.innerHTML = `<div class="ea-feuille" style="--ea:${coul}"><div class="ea-poignee"></div><h2>Ajouter ma carte à l’écran</h2>
+      <p>En ${E.length} gestes, votre carte ${nom} sera sur votre écran d’accueil.</p>
+      <ol>${E.map(([ill, t], i) => `<li>${ill}<span><i>${i + 1}</i>${t}</span></li>`).join("")}</ol>${chrome}
+      <button class="btn" type="button" data-ea-fermer>J’ai compris</button></div>`;
+    document.querySelectorAll(".ecran-aide").forEach(x => x.remove()); document.body.appendChild(a);
+  }
+  // 🎨 icône de l'écran d'accueil : logo du commerce (ou première lettre sur sa couleur), en PNG
+  async function iconeEcran(p, T, marge) {
+    const cv = document.createElement("canvas"); cv.width = cv.height = T; const x = cv.getContext("2d");
+    const coul = /^#[0-9a-f]{6}$/i.test(p.couleur || "") ? p.couleur : "#1e90ff";
+    const lettre = () => {
+      const n = parseInt(coul.slice(1), 16), clair = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 170;
+      x.fillStyle = coul; x.fillRect(0, 0, T, T);
+      x.fillStyle = clair ? "#10131a" : "#ffffff"; x.font = `700 ${Math.round(T * 0.46)}px system-ui, -apple-system, Roboto, sans-serif`; x.textAlign = "center"; x.textBaseline = "middle";
+      x.fillText((Array.from(String(p.nom || "?").trim())[0] || "?").toLocaleUpperCase("fr"), T / 2, T / 2 + T * 0.03);
+    };
+    try {
+      const src = logoSrc(p); if (!src) throw 0;
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = ko; i.src = src; });
+      // logo blanc sur transparent → sur la couleur du commerce ; sinon fond blanc (même règle que les tampons)
+      const t = document.createElement("canvas"); t.width = t.height = 48; const g = t.getContext("2d"); g.drawImage(img, 0, 0, 48, 48);
+      const d = g.getImageData(0, 0, 48, 48).data; let tr = false, vus = 0, clairs = 0;
+      for (let o = 0; o < d.length; o += 4) { if (d[o + 3] < 250) tr = true; if (d[o + 3] > 128) { vus++; if (0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2] > 215) clairs++; } }
+      x.fillStyle = tr && vus && clairs > vus * 0.6 ? coul : "#ffffff"; x.fillRect(0, 0, T, T);
+      const z = T * (1 - 2 * marge), k = Math.min(z / img.naturalWidth, z / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+      x.imageSmoothingQuality = "high"; x.drawImage(img, (T - w) / 2, (T - h) / 2, w, h);
+      x.getImageData(0, 0, 1, 1);   // logo d'un autre site sans autorisation : on passe à la lettre
+    } catch (e) { x.clearRect(0, 0, T, T); lettre(); }
+    return new Promise(ok => cv.toBlob(ok, "image/png"));
+  }
+  // 📲 vrai manifeste https pour CETTE carte : nom et icône du commerce, ouvre directement la carte (une icône par carte)
+  async function installerEcran(p, c) {
+    try {
+      const delai = (ms, m) => new Promise((_, ko) => setTimeout(() => ko(new Error(m)), ms));
+      await Promise.race([navigator.serviceWorker.ready, delai(8000, "sw")]);
+      if (!navigator.serviceWorker.controller) await Promise.race([new Promise(ok => navigator.serviceWorker.addEventListener("controllerchange", ok, { once: true })), delai(5000, "controle")]);
+      const cle = "/f/ecran/" + c.id, jeff = !!FONDS[c.pid];
+      const [i192, i512, m512] = await Promise.all([iconeEcran(p, 192, 0.1), iconeEcran(p, 512, 0.1), iconeEcran(p, 512, 0.2)]);
+      const man = { id: "/f/?c=" + c.id, name: String(p.nom || "Ma carte fidélité").slice(0, 45), short_name: String(p.nom || "Ma carte").slice(0, 30),
+        description: "Carte fidélité " + String(p.nom || "").slice(0, 60), start_url: "/f/?c=" + c.id, scope: "/f/", display: "standalone", orientation: "portrait",
+        background_color: jeff ? "#2A1410" : "#05080f", theme_color: jeff ? "#2A1410" : "#05080f", lang: "fr",
+        icons: [{ src: cle + "-192.png", sizes: "192x192", type: "image/png", purpose: "any" }, { src: cle + "-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: cle + "-m512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }] };
+      const cache = await caches.open("nfcw-ecran"), png = b => new Response(b, { headers: { "Content-Type": "image/png" } });
+      await Promise.all([cache.put(cle + ".webmanifest", new Response(JSON.stringify(man), { headers: { "Content-Type": "application/manifest+json" } })),
+        cache.put(cle + "-192.png", png(i192)), cache.put(cle + "-512.png", png(i512)), cache.put(cle + "-m512.png", png(m512))]);
+      if (ecranCid !== c.id) return;
+      document.querySelectorAll('link[rel="manifest"]').forEach(m => m.remove());
+      const l = document.createElement("link"); l.rel = "manifest"; l.href = cle + ".webmanifest"; document.head.appendChild(l);
+      // 📴 hors connexion : la page, ses fichiers et sa police sont gardés pour la prochaine ouverture
+      const run = await caches.open("nfcw-f-1"), ici = location.origin;
+      const urls = ["/f/", ...[...document.scripts].map(s => s.src), ...[...document.images].map(i => i.currentSrc)].filter(u => u && (u.startsWith("/") || u.startsWith(ici)));
+      const css = [...document.querySelectorAll('link[rel="stylesheet"]')].map(x => x.href);
+      for (const h of css) { try { const t = await (await fetch(h)).text(); urls.push(h, ...[...t.matchAll(/url\((https:[^)]+)\)/g)].map(m => m[1])); } catch (e) {} }
+      await Promise.all(urls.map(u => run.match(u).then(x => x || run.add(u)).catch(() => {})));
+    } catch (e) { if (ecranCid === c.id) { ecranCid = ""; iconeApp(p); } }   // pas de service worker : l'icône d'avant
+  }
+  // 📴 la dernière carte connue (Android), pour l'ouvrir sans réseau depuis l'écran d'accueil
+  const memoriser = (c, p) => { try { const q = Object.assign({}, p); delete q.logoPng; localStorage.setItem("nfcw-hl-" + c.id, JSON.stringify({ c, p: q, t: Date.now() })); } catch (e) {} };
+  const memoire = cid => { try { const o = JSON.parse(localStorage.getItem("nfcw-hl-" + cid) || "null"); return o && o.c && o.p ? o : null; } catch (e) { return null; } };
   // juste après l'inscription : on ouvre directement l'ajout au Wallet (une seule fois par carte).
   // Pas dans Instagram / Facebook / TikTok / Snapchat : leur navigateur ne sait pas ouvrir le Wallet.
   let autoWallet = "";
   function tenterAutoWallet() {
     if (!autoWallet || !carte || carte.id !== autoWallet) return;
+    if (ANDROID) { autoWallet = ""; return; }
     if (/Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|Snapchat|Line\//i.test(navigator.userAgent)) { autoWallet = ""; return; }
     const b = app.querySelector(".wbadge, .abtn"); if (!b) return;   // iPhone : on attend qu'Apple soit prêt
     let deja = false; try { deja = localStorage.getItem("nfcw-wallet-" + carte.id) === "1"; localStorage.setItem("nfcw-wallet-" + carte.id, "1"); } catch (e) {}
@@ -354,6 +469,8 @@
       try {
         const n = await lire("fidCartes/" + carte.id); if (!n) return;
         const avant = carte.points || 0, voteAvant = carte.voteDispo, codeAvant = carte.codeParrain; carte = n;
+        if (ANDROID) memoriser(n, prog);
+        if (hlAffiche && (n.points || 0) === avant) { hlAffiche = false; rendreCarte(); }
         if ((n.points || 0) !== avant) walletSync(carte.id);
         if ((n.points || 0) > avant) rendreCarte(["ok", prog.type === "montant" ? `✓ +${n.points - avant} point${n.points - avant > 1 ? "s" : ""}` : `✓ +${n.points - avant} ${n.points - avant > 1 ? unite(prog) : "point"} ajouté${n.points - avant > 1 ? "s" : ""}`], true);
         else if ((n.points || 0) < avant) rendreCarte(["ok", "🎁 Récompense utilisée. Merci et à bientôt !"]);
@@ -363,17 +480,29 @@
   }
   async function ouvrirCarte(cid, msg, nouveau) {
     fondPage("");
-    carte = await lire("fidCartes/" + cid);
+    let hl = null;
+    try {
+      carte = await lire("fidCartes/" + cid);
+      if (carte) prog = await lire("fidProgrammes/" + carte.pid);
+    } catch (e) {
+      hl = ANDROID ? memoire(cid) : null; if (!hl) throw e;   // 📴 pas de réseau : la dernière carte connue
+      carte = hl.c; prog = hl.p;
+      const d = new Date(hl.t);
+      msg = ["info hl", `📴 Hors connexion : votre carte telle qu’au ${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })} à ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}. Elle se met à jour dès que le réseau revient.`];
+    }
+    hlAffiche = !!hl;
     if (!carte) { etat("Carte introuvable", "Demandez une nouvelle carte au commerçant."); return; }
-    prog = await lire("fidProgrammes/" + carte.pid);
     if (!prog) { etat("Programme introuvable", "Ce programme de fidélité n’existe plus."); return; }
     if (coupe(prog)) { etat("Carte momentanément indisponible", "Le programme de fidélité de ce commerce est en pause. Vos points sont gardés."); return; }
     // le lien de la page devient celui de SA carte AVANT de préparer l'icône d'accueil :
     // « Ajouter à l'écran d'accueil » ouvre alors directement sa carte (plus de formulaire)
     if (new URLSearchParams(location.search).get("c") !== carte.id) history.replaceState(null, "", "/f/?c=" + carte.id);
+    if (SW_OK) ecranCid = carte.id;
     theme(prog); lsSet("nfcwork-fid-" + carte.pid, carte.id);
+    if (ANDROID && !hl) memoriser(carte, prog);
     if (window.NFCW_PREAVIS && prog.expire) NFCW_PREAVIS(prog.preavis, prog.expire);
     rendreCarte(msg, nouveau); suivre();
+    if (ecranCid) installerEcran(prog, carte);
   }
 
   /* ---------- 📱 téléphone caisse : le client scanne le QR qui change toutes les 30 s ---------- */
@@ -533,7 +662,7 @@
         if (invite) parr = await parrainFn({ action: "filleul", cid, ref: REF, appareil: appareil() });
         autoWallet = cid;
         const bonus = parr && parr.ok && parr.bonus > 0 ? `🎁 ${esc(nbTampons(prog, parr.bonus))} en plus à votre 1re visite.` : "";
-        await ouvrirCarte(cid, ["ok cree", "✓ Carte créée ! Ajoutez-la à votre Wallet 👇" + (bonus ? "<br>" + bonus : ""), bonus]);
+        await ouvrirCarte(cid, ["ok cree", (ANDROID ? "✓ Carte créée ! Ajoutez-la à votre écran 👇" : "✓ Carte créée ! Ajoutez-la à votre Wallet 👇") + (bonus ? "<br>" + bonus : ""), bonus]);
       } catch (x) {
         // créée entre-temps (double clic, deux onglets) → on l'ouvre
         if (cid && x && x.status === 409) { const ex = await lire("fidCartes/" + cid).catch(() => null); if (ex) { lsSet("nfcwork-fid-" + pid, cid); await ouvrirCarte(cid); return; } }
