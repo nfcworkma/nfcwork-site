@@ -427,3 +427,23 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 .ligne.fiche .txt span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ligne.fiche .tag { margin-top: 2px; }
 .tag.gris { background: var(--ligne); color: var(--gris); }
+
+/* ✉️ Message à tous : Notification / E-mail / Les deux */
+.seg.canal { background: #E9E9EE; border-radius: 13px; padding: 3px; }
+.seg.canal button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 6px; font-size: 14px; color: #3C3C43; border-radius: 10px; cursor: pointer; transition: background .2s, box-shadow .2s; }
+.seg.canal button.on { background: #FFFFFF; color: #0A0A0A; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 3px 8px rgba(0,0,0,.06); }
+.titre-sect { font-size: 13px; font-weight: 700; color: #5B665F; padding: 0 4px; }
+.note-msg { font-size: 12.5px; color: #6B746F; padding: 0 4px; line-height: 1.45; }
+.img-promo { display: flex; align-items: center; gap: 12px; }
+.img-promo img { width: 64px; height: 64px; object-fit: cover; border-radius: 14px; box-shadow: 0 0 0 1px rgba(0,0,0,.06); }
+.img-promo .img-ajout { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+.img-promo .img-ajout .muted { font-weight: 500; }
+.apercu-mail { background: #FFFFFF; border-radius: 22px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 8px 24px rgba(0,0,0,.06); }
+.apercu-mail .ent { display: grid; gap: 3px; padding: 13px 16px 12px; border-bottom: 1px solid #EEEEF2; font-size: 13px; }
+.apercu-mail .ent b { font-size: 14.5px; }
+.apercu-mail .ent .obj { font-size: 15.5px; font-weight: 700; color: #0A0A0A; margin-top: 2px; }
+.apercu-mail iframe { display: block; width: 100%; height: 520px; border: 0; background: #F2F2F7; }
+.resultat-envoi { display: flex; flex-direction: column; gap: 6px; background: #F6F7F6; border-radius: 16px; padding: 10px 14px; }
+.resultat-envoi .kv { font-size: 15px; }
+.jauge-mail { height: 10px; border-radius: 5px; background: #ECEEEC; overflow: hidden; }
+.jauge-mail i { display: block; height: 100%; border-radius: 5px; background: #16C172; transition: width .4s; }

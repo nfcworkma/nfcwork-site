@@ -44,6 +44,41 @@ window.KiffyAdminModule = function (K) {
       </div>`, "stats");
   }
 
+  /* ================= ✉️ E-MAILS PROMO : limite par jour (tous les commerces), compteur du jour, derniers envois ================= */
+  async function emailsPromo() {
+    ecran(`${haut("E-mails promo", "#/admin/plus")}<div class="page"><div class="carte"><div class="vide">Chargement…</div></div></div>`, "plus");
+    let reg = {}, jr = {}, envois = [];
+    try {
+      const [r, j, js] = await Promise.all([db.doc("kiffyAdmin/emails").get(), db.doc("kiffyAdmin/emailsJour").get(), db.collection("kiffyJournal").where("action", "==", "email").limit(80).get()]);
+      reg = r.exists ? r.data() : {}; jr = j.exists ? j.data() : {}; envois = js.docs.map(d => d.data()).sort((a, b) => ms(b.t) - ms(a.t)).slice(0, 20);
+    } catch (e) { erreur(e); }
+    const lim = Number.isFinite(parseInt(reg.limiteJour, 10)) ? parseInt(reg.limiteJour, 10) : 300;
+    const jourMa = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).replace(/-/g, "");
+    const util = jr.jour === jourMa ? jr.envoyes || 0 : 0, pct = lim ? Math.min(100, Math.round(util / lim * 100)) : 100;
+    ecran(`${haut("E-mails promo", "#/admin/plus")}<div class="page" style="gap:12px">
+      <div class="carte" style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><h3>Aujourd’hui</h3><span class="muted" style="font-size:13px">tous les commerces</span></div>
+        <div style="font-size:32px;font-weight:800;letter-spacing:-.02em">${util} <span class="muted" style="font-size:17px;font-weight:600">/ ${lim} e-mails</span></div>
+        <div class="jauge-mail"><i style="width:${pct}%;${pct >= 90 ? "background:#E5484D" : ""}"></i></div>
+        <div class="kv"><span>Limite par jour</span><button class="lien" id="em-lim">${lim} · Modifier</button></div>
+        <small class="muted" style="font-size:12.5px">Au-delà, l’envoi est bloqué avant de partir, avec un message clair pour le gérant. Plan gratuit Brevo : 300 e-mails par jour, tests compris.</small>
+      </div>
+      <div class="carte liste"><div class="sect">DERNIERS ENVOIS</div>
+        ${envois.length ? envois.map(x => `<div class="ligne"><span class="txt"><b>${esc(x.commerce || x.pid)}</b><span>${esc(x.detail || "")}</span></span><span class="muted" style="font-size:12px;white-space:nowrap">${esc(quand(ms(x.t)))}</span></div>`).join("") : `<div class="vide" style="padding:10px 0">Aucun envoi pour le moment.</div>`}
+      </div></div>`, "plus");
+    $("#em-lim").onclick = () => {
+      const f = feuille(`<h2>Limite d’e-mails par jour</h2>
+        <label class="champ">Pour tous les commerces ensemble<input id="el-n" type="number" inputmode="numeric" min="0" max="100000" value="${lim}"></label>
+        <div class="muted" style="font-size:12.5px">0 = aucun e-mail. Plan gratuit Brevo : 300 par jour au maximum.</div>
+        <button class="btn-noir moyen" id="el-ok">Enregistrer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      $("#el-ok", f).onclick = async () => {
+        const n = parseInt($("#el-n", f).value, 10);
+        if (!Number.isFinite(n) || n < 0 || n > 100000) { toast("Un nombre entre 0 et 100 000."); return; }
+        try { await db.doc("kiffyAdmin/emails").set({ limiteJour: n, maj: FV.serverTimestamp() }, { merge: true }); K.journal("reglages", `Limite d’e-mails promo par jour : ${lim} → ${n}`); f.remove(); toast("Limite enregistrée"); emailsPromo(); } catch (e) { erreur(e); }
+      };
+    };
+  }
+
   /* ================= PLUS ================= */
   function plus() {
     const F = K.faceAdmin;
@@ -55,6 +90,7 @@ window.KiffyAdminModule = function (K) {
           ${ligneOpt("#/admin/plaques", "qrcode", "Plaques", "")}
           ${ligneOpt("#/admin/groupes", "world", "Groupes (plusieurs villes)", "")}
           ${ligneOpt("#/admin/journal", "history", "Journal d’activité", "")}
+          ${ligneOpt("#/admin/emails", "mail", "E-mails promo", "")}
           <button class="opt" id="p-notif"><span class="ico">${ic("bell")}</span><span class="l">Notifier tous les gérants</span><span class="chev">${S.chev()}</span></button>
           <button class="opt" id="p-wallet"><span class="ico">${ic("refresh")}</span><span class="l">Mettre à jour les cartes Apple Wallet</span><span class="chev">${S.chev()}</span></button></div>
         <div class="carte menu"><div class="sect">VENTES</div>
@@ -791,6 +827,7 @@ window.KiffyAdminModule = function (K) {
         case "abonnements": abonnements(); return true;
         case "clients": clients(b || ""); return true;
         case "journal": journal(); return true;
+        case "emails": emailsPromo(); return true;
         case "entreprise": entreprise(); return true;
         case "produits": produits(); return true;
         case "ventes": ventes(); return true;
