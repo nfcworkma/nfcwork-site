@@ -143,6 +143,16 @@
     im.src = src; return "";
   };
   const tamponPlein = (p, i, obj) => i === obj - 1 ? "🎁" : logoSrc(p) ? `<i class="lr ${formeLogo(logoSrc(p)) || "entier"}"><img src="${esc(logoSrc(p))}" alt=""></i>` : "✓";
+  // 🎀 fond d'inscription propre à un commerce (les autres gardent le fond habituel)
+  const FONDS = { "jeef-de-bruges-rabat": "jeff", "jeff-de-bruges-kenitra": "jeff" };
+  const IMG_FOND = { jeff: "/assets/img/fonds/jeff-de-bruges" };
+  const fondHaut = k => { const b = IMG_FOND[k], t = "(max-width: 700px) 700px, 100vw";
+    return `<div class="fond-haut" aria-hidden="true"><picture><source type="image/webp" srcset="${b}-1400.webp 1400w, ${b}-2250.webp 2250w" sizes="${t}">
+      <img src="${b}-1400.jpg" srcset="${b}-1400.jpg 1400w, ${b}-2250.jpg 2250w" sizes="${t}" alt="" width="2250" height="738" decoding="async" fetchpriority="high"></picture></div>`; };
+  function fondPage(k) {
+    document.body.classList.toggle("fond-jeff", k === "jeff");
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = k === "jeff" ? "#2A1410" : "#05080f";
+  }
   const pied = `<div class="foot">Carte fidélité par <a href="${SITE}" target="_blank" rel="noopener"><b>NFC WORK</b></a></div>`;
   // abonnement NFC WORK : programme coupé à la main (actif:false) ou date de coupure dépassée (expire)
   const jourLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -280,6 +290,7 @@
     }, 8000);
   }
   async function ouvrirCarte(cid, msg, nouveau) {
+    fondPage("");
     carte = await lire("fidCartes/" + cid);
     if (!carte) { etat("Carte introuvable", "Demandez une nouvelle carte au commerçant."); return; }
     prog = await lire("fidProgrammes/" + carte.pid);
@@ -326,6 +337,14 @@
      le client qui recrée sa carte (application ajoutée à l'écran d'accueil, autre navigateur, nouveau téléphone…)
      retrouve SA carte avec ses points, au lieu d'en créer une deuxième */
   const telNorm = t => { const d = String(t || "").replace(/\D/g, ""); return d.slice(-9); };
+  // affichage pendant la saisie : 06 12 34 56 78 · +212 6 12 34 56 78 · 00212 6 12 34 56 78 (rien d'autre n'est modifié)
+  const telAffiche = v => {
+    const plus = /^\s*\+/.test(v), d = String(v).replace(/\D/g, "");
+    const paires = x => x.replace(/(\d{2})(?=\d)/g, "$1 ");
+    if (plus && d.startsWith("212")) return ("+212 " + (d.length > 3 ? d.slice(3, 4) + (d.length > 4 ? " " + paires(d.slice(4)) : "") : "")).trim();
+    if (d.startsWith("00212")) return ("00212 " + (d.length > 5 ? d.slice(5, 6) + (d.length > 6 ? " " + paires(d.slice(6)) : "") : "")).trim();
+    return (plus ? "+" : "") + paires(d);
+  };
   // ✉️ format de l'e-mail (même motif que les règles Firestore de fidClients)
   const mailOk = m => m.length <= 120 && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(m) && !/\.\.|^\.|\.@|@-|-\./.test(m);
   // 🎂 date de naissance : "AAAA-MM-JJ", "" si rien n'est choisi, false si incomplète ou impossible (31 février, dans le futur…)
@@ -361,15 +380,16 @@
     const modeMail = ["facultatif", "obligatoire"].includes(prog.emailMode) ? prog.emailMode : "off";
     const anMax = new Date().getFullYear();
     const opt = (v, t) => `<option value="${v}">${t}</option>`;
-    app.innerHTML = `${brand(prog)}
+    const fond = FONDS[pid] || ""; fondPage(fond);
+    app.innerHTML = `${fond ? fondHaut(fond) : ""}${brand(prog)}
       ${invite ? `<div class="invite">🤝 Un ami vous invite chez <b>${esc(prog.nom)}</b>.${bonusI > 0 ? ` Votre 1re visite vous rapporte <b>${esc(nbTampons(prog, bonusI))} en plus</b>.` : ""}</div>` : ""}
       <div class="paper"><h2>Votre carte fidélité</h2><p>${esc(regle(prog))}. C’est gratuit, sans application.</p>
       ${prog.guide ? `<ol style="color:var(--muted);margin:0 0 16px;padding-inline-start:20px;line-height:1.6">${prog.guide.split(/\n+/).filter(Boolean).map(l => `<li>${esc(l)}</li>`).join("")}</ol>` : ""}
       <form id="jf" novalidate>
-      <div class="duo"><label>Prénom<input id="jn" required maxlength="60" autocomplete="given-name" autocapitalize="words" enterkeyhint="next"></label>
-      <label>Nom<input id="jnf" required maxlength="60" autocomplete="family-name" autocapitalize="words" enterkeyhint="next"></label></div>
-      <label>Téléphone<input id="jt" type="tel" inputmode="tel" required maxlength="30" autocomplete="tel" placeholder="06 12 34 56 78" enterkeyhint="next"></label>
-      ${modeMail === "off" ? "" : `<label>E-mail${modeMail === "facultatif" ? ` <span class="fac">facultatif</span>` : ""}<input id="jmail" type="email" inputmode="email" maxlength="120" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="prenom@exemple.com" ${modeMail === "obligatoire" ? "required" : ""}></label>`}
+      <div class="duo"><label>Prénom<input id="jn" required maxlength="60" autocomplete="given-name" autocapitalize="words" enterkeyhint="next" placeholder="Votre prénom"></label>
+      <label>Nom<input id="jnf" required maxlength="60" autocomplete="family-name" autocapitalize="words" enterkeyhint="next" placeholder="Votre nom"></label></div>
+      <label>Téléphone<input id="jt" type="tel" inputmode="tel" required maxlength="30" autocomplete="tel" placeholder="06 XX XX XX XX" enterkeyhint="next"></label>
+      ${modeMail === "off" ? "" : `<label>E-mail${modeMail === "facultatif" ? ` <span class="fac">facultatif</span>` : ""}<input id="jmail" type="email" inputmode="email" maxlength="120" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="votremail@gmail.com" ${modeMail === "obligatoire" ? "required" : ""}></label>`}
       <div class="lbl-g">Date de naissance <span class="fac">facultatif</span></div>
       <div class="dn"><select id="jj" aria-label="Jour de naissance">${opt("", "Jour")}${Array.from({ length: 31 }, (_, i) => opt(String(i + 1).padStart(2, "0"), i + 1)).join("")}</select>
         <select id="jm" aria-label="Mois de naissance">${opt("", "Mois")}${["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"].map((m, i) => opt(String(i + 1).padStart(2, "0"), m)).join("")}</select>
@@ -380,10 +400,20 @@
       <p class="tip" style="margin:12px 0 0">Vous avez déjà une carte ? Entrez le <b>même numéro</b> : vous retrouvez votre carte et vos points.</p></div>
       <p class="tip">Vos informations servent seulement à votre carte chez ${esc(prog.nom)}.${modeMail === "off" ? "" : " Vous recevez ses offres par e-mail seulement si vous cochez la case, et vous pouvez vous désinscrire à tout moment."}</p>${pied}`;
     app.querySelectorAll(".dn select").forEach(s => { const m = () => s.classList.toggle("vide", !s.value); m(); s.addEventListener("change", m); });
+    const jt = document.getElementById("jt");
+    jt.addEventListener("input", () => {
+      const avant = jt.value, pos = jt.selectionStart == null ? avant.length : jt.selectionStart;
+      const utiles = avant.slice(0, pos).replace(/[^\d+]/g, "").length;   // chiffres (et +) avant le curseur
+      const apres = telAffiche(avant);
+      if (apres === avant) return;
+      jt.value = apres;
+      let i = 0, n = 0; while (i < apres.length && n < utiles) { if (/[\d+]/.test(apres[i])) n++; i++; }
+      try { jt.setSelectionRange(i, i); } catch (e) {}
+    });
     document.getElementById("jf").onsubmit = async e => {
       e.preventDefault();
       const val = id => { const x = document.getElementById(id); return x ? x.value.replace(/\s+/g, " ").trim() : ""; };
-      const nom = val("jn"), nomF = val("jnf"), tel = val("jt"), b = e.target.querySelector("button"), err = document.getElementById("je");
+      const nom = val("jn"), nomF = val("jnf"), tel = val("jt").replace(/\s/g, ""), b = e.target.querySelector("button"), err = document.getElementById("je");
       const mail = val("jmail").replace(/\s/g, "").toLowerCase(), offres = !!(document.getElementById("joffres") || {}).checked;
       const jj = val("jj"), jm = val("jm"), ja = val("ja");
       const faute = (msg, id) => { err.textContent = msg; const x = id && document.getElementById(id); if (x) x.focus(); };
@@ -442,6 +472,7 @@
 
   /* ---------- employé : ses points du mois (lecture seule) ---------- */
   async function employe(eid) {
+    fondPage("");
     const em = await lire("fidEmployes/" + eid);
     if (!em) { etat("Code inconnu", "Ce code employé n’existe pas."); return; }
     prog = await lire("fidProgrammes/" + em.pid);

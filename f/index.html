@@ -92,6 +92,42 @@ select:invalid,select.vide{color:var(--muted)}
 .accord input:checked+.coche{background:var(--accent);border-color:var(--accent)}
 .accord input:checked+.coche::after{content:"";width:6px;height:11px;border:solid var(--on-accent);border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
 .accord input:focus-visible+.coche{outline:2px solid var(--accent);outline-offset:2px}
+/* exemples dans les champs : gris clair, ils disparaissent dès que le client écrit */
+input::placeholder{color:#7f8ba0;opacity:1}
+
+/* 🎀 Jeff de Bruges (Rabat, Kénitra) : photo en haut, fondu vers le chocolat, formulaire dans une carte claire */
+body.fond-jeff{--accent:#5FBFC2;--on-accent:#1E0F0B;background:#2A1410;overflow-x:hidden;color-scheme:dark}
+.fond-jeff .fond-haut{position:relative;width:100vw;margin-left:calc(50% - 50vw);margin-top:calc(-1 * max(18px, env(safe-area-inset-top)));
+  height:clamp(190px,54vw,300px);overflow:hidden;background:#2A1410}
+.fond-jeff .fond-haut img{display:block;width:100%;height:100%;object-fit:cover;object-position:49% 31%}
+.fond-jeff .fond-haut::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(to bottom,rgb(42 20 16/0) 0%,rgb(42 20 16/0) 52%,rgb(42 20 16/.45) 72%,rgb(42 20 16/.85) 88%,#2A1410 100%)}
+.fond-jeff .brand{position:relative;z-index:1;margin:-30px 2px 16px}
+.fond-jeff .brand .lg,.fond-jeff .brand .ini{width:56px;height:56px;border-radius:16px;box-shadow:0 10px 26px -8px rgb(0 0 0/.6),0 0 0 3px rgb(255 255 255/.92)}
+.fond-jeff .brand .lg{background:#fff}
+.fond-jeff .brand .ini{background:#5FBFC2;color:#1E0F0B}
+.fond-jeff .brand b{color:#FFF8F2;letter-spacing:-.2px}
+.fond-jeff .brand small{color:rgb(255 236 222/.72)}
+.fond-jeff .paper{--fg:#2A1410;--muted:#7A645B;--line:#E9DED6;--bg:#F7F1EC;--bad:#C0392B;color-scheme:light;
+  background:#FFFCF9;border:0;border-radius:26px;padding:22px 20px;color:var(--fg);box-shadow:0 30px 70px -30px rgb(0 0 0/.75),0 1px 0 rgb(255 255 255/.6) inset}
+.fond-jeff .paper h2{color:#2A1410;letter-spacing:-.3px}
+.fond-jeff .paper label,.fond-jeff .paper .lbl-g{color:#5E4A42;font-weight:500}
+.fond-jeff .paper input{background:#F7F1EC;border-color:#E9DED6;color:#2A1410}
+.fond-jeff .paper input::placeholder{color:#B8A9A0}
+.fond-jeff .paper input:focus,.fond-jeff .paper select:focus{outline:2px solid #3FA9AD;outline-offset:-1px;background:#fff}
+.fond-jeff .paper select{color:#2A1410;background-color:#F7F1EC;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%237A645B' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.fond-jeff .paper select.vide{color:#A8978D}
+.fond-jeff .paper .accord{background:#F7F1EC;border-color:#E9DED6;color:#2A1410}
+.fond-jeff .paper .accord .coche{border-color:#A8938A;background:#fff}
+.fond-jeff .paper .accord input:checked+.coche{background:#5FBFC2;border-color:#5FBFC2}
+.fond-jeff .paper .accord input:checked+.coche::after{border-color:#1E0F0B}
+.fond-jeff .paper .tip{color:#7A645B}
+.fond-jeff .paper .tip b{color:#2A1410}
+.fond-jeff .btn.primary{background:#5FBFC2;border-color:#5FBFC2;color:#1E0F0B;font-weight:700;box-shadow:0 12px 26px -12px rgb(95 191 194/.85)}
+.fond-jeff .btn.primary:active{transform:scale(.985)}
+.fond-jeff .invite{background:rgb(95 191 194/.16);border-color:rgb(95 191 194/.45);color:#FFF8F2}
+.fond-jeff main>.tip,.fond-jeff .foot,.fond-jeff .foot a{color:rgb(255 236 222/.7)}
 .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-weight:600;font-size:16px;text-decoration:none;cursor:pointer}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .btn:disabled{opacity:.5}
@@ -124,6 +160,6 @@ select:invalid,select.vide{color:var(--muted)}
 <script src="/assets/js/qrgen.js"></script>
 <script src="/assets/js/wallet-config.js?v=1"></script>
 <script src="/assets/js/preavis.js?v=2"></script>
-<script src="/f/fid.js?v=16"></script>
+<script src="/f/fid.js?v=17"></script>
 </body>
 </html>
