@@ -128,6 +128,18 @@
     location: M("Location", "La 6e location à -50 %", "locations", ["1 jour offert", "1 nuit offerte"]),
     autre: M("Autre", "Une surprise offerte", "visites", ["-10 % sur la prochaine visite", "Cadeau surprise"], "", "sparkles")
   };
+  // exemple du message (« Message à tous ») adapté au métier : une chocolaterie ne vend pas de cafés
+  const SUR_METIER = { cafe: "tous les cafés", the: "tous les thés", snack: "tous les menus", fastfood: "tous les menus", pizzeria: "toutes les pizzas", resto: "l’addition",
+    patisserie: "tous les gâteaux", glacier: "toutes les glaces", jus: "tous les jus", epicerie: "tout le magasin", boucherie: "toute la viande", lavage: "tous les lavages",
+    garage: "toutes les vidanges", barber: "toutes les coupes", coiffure: "tous les brushings", beaute: "tous les soins", ongles: "toutes les manucures", hammam: "toutes les séances",
+    sport: "tous les abonnements", pressing: "tout le pressing", gaming: "toutes les parties", billard: "toutes les parties", terrain: "toutes les réservations",
+    cyber: "toutes les impressions", pharmacie: "toute la parapharmacie", opticien: "toutes les montures", vetement: "toute la collection", chaussures: "toutes les chaussures",
+    parfumerie: "tous les parfums", telephone: "tous les accessoires", librairie: "toutes les fournitures", fleuriste: "tous les bouquets", veterinaire: "tous les soins",
+    location: "toutes les locations" };
+  const exempleMsg = p => {
+    const chocolat = /chocolat|jeff de bruges|praline/i.test(`${(p && p.nom) || ""} ${(p && p.groupe && p.groupe.nom) || ""}`);   // Jeff de Bruges : métier « Autre »
+    return `-20 % sur ${chocolat ? "tous les ballotins" : SUR_METIER[p && p.metier] || "tous nos produits"} samedi et dimanche`;
+  };
   const AVEC_PHOTO = k => k && !METIERS[k].ico;
   const photoMetier = k => AVEC_PHOTO(k) ? `../assets/wallet/fond-${k}.png` : "";
   const vignetteMetier = k => AVEC_PHOTO(k) ? `../assets/wallet/vignettes/fond-${k}.jpg` : "";
@@ -1241,11 +1253,11 @@
         <div class="carte liste choix-bq" id="m-bq" role="radiogroup" aria-label="Boutique">
           ${[{ id: "", nom: "Toutes les boutiques" }, ...magActifs()].map(m => `<button class="ligne" role="radio" aria-checked="${m.id === magMsg}" data-bq="${esc(m.id)}"><span class="txt"><b>${esc(m.nom)}</b><span data-bqn="${esc(m.id)}">…</span></span>${m.id === magMsg ? S.coche(20, "#16C172") : ""}</button>`).join("")}
         </div>
-        <div class="note-msg" style="margin-top:-6px">La boutique d’un client est celle de sa dernière visite.</div>` : ""}
+        <div class="note-msg" style="margin-top:-6px">La boutique d’un client est celle de sa dernière visite ou, à défaut, de son inscription.</div>` : ""}
         ${toutesBq ? `<div class="plan-envoi bq-toutes">${ic("building-store", 16)}<span>L’e-mail part aux clients de <b>toutes les boutiques</b>. Pour une seule boutique, choisissez <button type="button" class="lien" id="m-vers-email">E-mail</button>.</span></div>` : ""}
         <div class="carte" style="display:flex;flex-direction:column;gap:12px">
           <label class="champ">${mail ? "Objet de l’e-mail" : "Titre"}<input id="m-t" maxlength="${maxT}" placeholder="Ce week-end chez nous" value="${esc(brouillonMsg.t)}"></label>
-          <label class="champ">Message<textarea id="m-x" rows="${mail ? 5 : 3}" maxlength="${maxX}" placeholder="-20 % sur tous les cafés samedi et dimanche">${esc(brouillonMsg.x)}</textarea></label>
+          <label class="champ">Message<textarea id="m-x" rows="${mail ? 5 : 3}" maxlength="${maxX}" placeholder="${esc(exempleMsg(P))}">${esc(brouillonMsg.x)}</textarea></label>
           ${notif && mail ? `<div class="note-msg" style="margin-top:-4px">Le même texte part en notification et par e-mail.</div>` : ""}
           ${mail ? `<div class="img-promo" id="m-img">${brouillonMsg.image
             ? `<img src="${brouillonMsg.image}" alt=""><span style="flex:1;font-size:14px;font-weight:600">Image de l’e-mail</span><button class="lien" id="m-img-x">Retirer</button>`
