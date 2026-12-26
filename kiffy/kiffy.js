@@ -417,7 +417,7 @@
     if (!user) return ecranConnexion();
     if (estAdmin && !vueAdmin) {
       if (!adminOuvert()) return rafraichissement ? null : ecranVerrouAdmin();
-      if (!amorceGroupesFaite) amorcerGroupes().catch(e => console.warn("amorce groupes", e)).then(() => amorcerEmails()).catch(e => console.warn("amorce e-mails", e));
+      if (!amorceGroupesFaite) amorcerGroupes().catch(e => console.warn("amorce groupes", e)).then(() => amorcerEmails()).catch(e => console.warn("amorce e-mails", e)).then(() => amorcerJdbTextes()).catch(e => console.warn("amorce textes Jeff", e));
       if (r === "voir" && a) { ouvrirCommerce(a, true); location.hash = "#/accueil"; return; }
       if (rafraichissement) return;
       if (r === "admin" && ADM && ADM.route(h.split("/").slice(1).map(x => decodeURIComponent(x)))) return;
@@ -1900,6 +1900,7 @@
     const base = filtreAdmin === "archive" ? progsArchives : progsAdmin.filter(p => filtreAdmin === "tous" || etat(p) === filtreAdmin);
     const L = base.filter(p => !q || String(p.nom).toLowerCase().includes(q) || String(p.ville || "").toLowerCase().includes(q) || String(p.ownerEmail || "").includes(q)).sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
     const nb = k => k === "archive" ? progsArchives.length : progsAdmin.filter(p => k === "tous" || etat(p) === k).length;
+    const cochables = L.filter(p => !enOrange(p)), toutCoche = !!selAdmin && cochables.length > 0 && cochables.every(p => selAdmin.has(p.id));   // « Tout sélectionner » ne coche jamais les commerces en orange
     app.innerHTML = `<div class="ecran nav${selAdmin ? " avec-sel" : ""}">
       <div class="haut-fixe" style="padding:var(--haut) 20px 6px;display:flex;justify-content:space-between;align-items:center"><div><div class="eyebrow">ESPACE NFC WORK</div><div style="font-size:26px;font-weight:800">Mes commerces</div></div><span style="font-family:var(--logo);font-weight:800;font-size:22px">kiffy</span></div>
       <div class="page" style="padding-top:8px;gap:12px">
@@ -1907,15 +1908,15 @@
           <div class="g"><div><b>${nAct}</b><span>Actifs</span></div><div><b>${nEss}</b><span>En essai</span></div>${PRIX ? `<div class="rouge"><b>${nImp}</b><span>Impayés</span></div>` : `<div><b>${progsAdmin.filter(p => p.actif === false).length}</b><span>En pause</span></div>`}</div></div>
         <label class="recherche">${S.loupe}<input id="aq" placeholder="Nom, ville ou e-mail" value="${esc(rechercheAdmin)}" autocomplete="off"></label>
         <div class="puces">${[["tous", "Tous"], ["actif", "Actifs"], ["essai", "Essai"], ["impaye", "Impayés"], ["pause", "En pause"], ["archive", "Archivés"]].map(([k, t]) => `<button class="puce${filtreAdmin === k ? " on" : ""}" data-fa="${k}">${t} · ${nb(k)}</button>`).join("")}</div>
-        ${L.length ? `<div class="sel-tete"><span>${L.length} commerce${L.length > 1 ? "s" : ""}</span><span>${selAdmin ? `<button class="lien" id="sel-tout">${L.every(p => selAdmin.has(p.id)) ? "Tout désélectionner" : "Tout sélectionner"}</button>` : ""}<button class="lien" id="sel-mode">${selAdmin ? "Annuler" : "Sélectionner"}</button></span></div>` : ""}
-        ${selAdmin && L.some(enOrange) ? `<div class="note-msg sel-note">En orange : des clients ou un abonnement. Archiver n’efface rien, mais vérifiez avant.</div>` : ""}
+        ${L.length ? `<div class="sel-tete"><span>${L.length} commerce${L.length > 1 ? "s" : ""}</span><span>${selAdmin && (cochables.length || selAdmin.size) ? `<button class="lien" id="sel-tout">${toutCoche || !cochables.length ? "Tout désélectionner" : "Tout sélectionner"}</button>` : ""}<button class="lien" id="sel-mode">${selAdmin ? "Annuler" : "Sélectionner"}</button></span></div>` : ""}
+        ${selAdmin && L.some(enOrange) ? `<div class="note-msg sel-note">En orange : des clients ou un abonnement. « Tout sélectionner » ne les coche pas : touchez-les un par un. Archiver n’efface rien, mais vérifiez avant.</div>` : ""}
         <div class="carte liste">${L.length && selAdmin ? L.map(p => { const on = selAdmin.has(p.id); return `<button type="button" class="ligne sel-ligne${on ? " on" : ""}${enOrange(p) ? " orange" : ""}" data-sel="${esc(p.id)}" role="checkbox" aria-checked="${on}"><span class="rond">${on ? S.coche(15, "#FFFFFF") : ""}</span><span class="tuile" style="background:${esc(p.couleur || "#16C172")};color:${clair(p.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))}${p.ville ? " · " + esc(p.ville) : ""}${memeNom(p) ? ` · <b style="color:#9B1C1C">${esc(p.id)}</b>` : ""}</span>${tagOrange(p)}</span></button>`; }).join("")
           : L.length ? L.map(p => `<a class="ligne" href="#/admin/c/${esc(p.id)}"><span class="tuile" style="background:${esc(p.couleur || "#16C172")};color:${clair(p.couleur) ? "#0A0A0A" : "#FFFFFF"}">${logoHTML(p)}</span><span class="txt"><b>${esc(p.nom)}</b><span>${esc(nomMetier(p.metier))} · ${(cartesAdmin[p.id] || { n: 0 }).n} clients${p.ville ? " · " + esc(p.ville) : ""}${memeNom(p) ? ` · <b style="color:#9B1C1C">${esc(p.id)}</b>` : ""}</span></span>${memeNom(p) ? `<span class="tag rouge">Même nom</span>` : ""}${statut(p)}</a>`).join("") : `<div class="vide">Aucun commerce. Touchez + pour en créer un.</div>`}</div>
       </div>${selAdmin ? `<div class="barre-sel"><span><b>${selAdmin.size}</b> sélectionné${selAdmin.size > 1 ? "s" : ""}</span><button class="btn-noir moyen${filtreAdmin === "archive" ? "" : " danger"}" id="sel-go" ${selAdmin.size ? "" : "disabled"}>${filtreAdmin === "archive" ? `${ic("refresh", 18)} Restaurer` : `${ic("archive", 18)} Archiver`}</button></div>` : ""}${navAdmin("accueil")}</div>`;
     brancherNavAdmin();
     $$("[data-fa]").forEach(b => (b.onclick = () => { filtreAdmin = b.dataset.fa; if (selAdmin) selAdmin = new Set(); adminAccueil(); }));   // autre filtre : sélection vidée
     if ($("#sel-mode")) $("#sel-mode").onclick = () => { selAdmin = selAdmin ? null : new Set(); adminAccueil(); };
-    if ($("#sel-tout")) $("#sel-tout").onclick = () => { const tous = L.every(p => selAdmin.has(p.id)); L.forEach(p => (tous ? selAdmin.delete(p.id) : selAdmin.add(p.id))); adminAccueil(); };
+    if ($("#sel-tout")) $("#sel-tout").onclick = () => { if (toutCoche || !cochables.length) selAdmin.clear(); else cochables.forEach(p => selAdmin.add(p.id)); adminAccueil(); };   // orange : seulement à la main
     $$("[data-sel]").forEach(b => (b.onclick = () => { const id = b.dataset.sel; selAdmin.has(id) ? selAdmin.delete(id) : selAdmin.add(id); adminAccueil(); }));
     if ($("#sel-go")) $("#sel-go").onclick = () => archiverSelection(base.filter(p => selAdmin.has(p.id)), filtreAdmin === "archive");
     $("#aq").oninput = e => { rechercheAdmin = e.target.value; const pos = e.target.selectionStart; adminAccueil(); const r = $("#aq"); r.focus(); r.setSelectionRange(pos, pos); };
@@ -2341,6 +2342,52 @@
       if (!d.data().emailMode) { await d.ref.update({ emailMode: AMORCE_EMAILS.mode }); journal("reglages", "E-mail du client à l’inscription : obligatoire", { id: pid, nom: d.data().nom }); }
     }
     if (tous) await ref.set({ [AMORCE_EMAILS.cle]: true }, { merge: true });
+  }
+  // 🔗 Jeff de Bruges (une seule fois, à l'ouverture de l'espace NFC WORK) :
+  //  - lien affiché nfcwork.ma/f/jeff-de-bruges-rabat : alias settings/fidlien-… + champ « court » (comme « Nom du lien » de l'Espace).
+  //    L'identifiant interne « jeef-de-bruges-rabat » ne change pas : anciens liens, plaques, QR codes et cartes continuent de marcher.
+  //  - « Kénitra » avec l'accent dans les textes visibles (nom de la carte, pages NFC WORK), jamais dans les identifiants, liens ou comptes Instagram.
+  const AMORCE_JDB = { cle: "jdb-lien-accent-1", lien: { pid: "jeef-de-bruges-rabat", court: "jeff-de-bruges-rabat" }, cartes: ["jeff-de-bruges-kenitra"],
+    pages: ["jeff-de-bruges", "jeff-de-bruges-kenitra", "jeff-de-bruges-kenitra-2"] };
+  const accentKenitra = s => String(s).replace(/\bKENITRA\b/g, "KÉNITRA").replace(/\bKenitra\b/g, "Kénitra");
+  const CLES_TECHNIQUES = new Set(["slug", "id", "type", "theme", "couleur", "langue", "v", "amorce", "instagram", "tiktok", "site", "maps", "lienGoogle", "photo", "og", "email", "tel", "whatsapp"]);
+  const accentTextes = (x, k = "") => typeof x === "string" ? (CLES_TECHNIQUES.has(k) || /^(https?:|data:)/.test(x) ? x : accentKenitra(x))
+    : Array.isArray(x) ? x.map(v => accentTextes(v, k))
+    : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([kk, v]) => [CLES_TECHNIQUES.has(kk) ? kk : accentKenitra(kk), accentTextes(v, kk)])) : x;
+  async function amorcerJdbTextes() {
+    const ref = db.doc("kiffyAdmin/amorces"), fait = await ref.get().catch(() => null);
+    if (fait && fait.exists && fait.data()[AMORCE_JDB.cle]) return;
+    const qui = String(user.email || "").toLowerCase();
+    let change = false;
+    // lien court de Rabat (on ne remplace jamais un lien déjà choisi, ni le nom d'un autre commerce)
+    const { pid, court } = AMORCE_JDB.lien, d = await db.doc("fidProgrammes/" + pid).get({ source: "server" });
+    if (d.exists && !d.data().court) {
+      const [x, y] = await Promise.all([db.doc("fidProgrammes/" + court).get({ source: "server" }), db.doc("settings/fidlien-" + court).get({ source: "server" })]);
+      if (!x.exists && (!y.exists || y.data().pid === pid)) {
+        if (!y.exists) await db.doc("settings/fidlien-" + court).set({ pid, maj: FV.serverTimestamp() });   // d'abord l'alias : le nouveau lien marche avant d'être affiché
+        await d.ref.update({ court, maj: FV.serverTimestamp() }); change = true;
+        journal("lien", `Lien de la carte : nfcwork.ma/f/${court} (l’ancien lien marche toujours)`, { id: pid, nom: d.data().nom });
+      }
+    }
+    // nom des cartes (Wallet et page client mis à jour par les fonctions habituelles)
+    for (const c of AMORCE_JDB.cartes) {
+      const k = await db.doc("fidProgrammes/" + c).get({ source: "server" }); if (!k.exists) continue;
+      const nom = accentKenitra(k.data().nom || "");
+      if (nom !== k.data().nom) { await k.ref.update({ nom, maj: FV.serverTimestamp() }); journal("nom", `Nom : ${nom}`, { id: c, nom }); change = true; }
+    }
+    // pages NFC WORK (profil, employés, avis) + leur nom dans la liste de l'Espace
+    for (const slug of AMORCE_JDB.pages) {
+      const r = db.doc("settings/page-" + slug), g = await r.get({ source: "server" }); if (!g.exists) continue;
+      const j = JSON.parse(g.data().json || "{}"), j2 = accentTextes(j);
+      if (JSON.stringify(j2) !== JSON.stringify(j)) await r.update({ json: JSON.stringify(j2), v: String(Date.now()), maj: FV.serverTimestamp(), par: qui });
+    }
+    const lr = db.doc("settings/pages"), lg = await lr.get({ source: "server" });
+    if (lg.exists) {
+      const l = JSON.parse(lg.data().json || "[]"), l2 = l.map(x => x && AMORCE_JDB.pages.includes(x.slug) ? { ...x, nom: accentKenitra(x.nom || "") } : x);
+      if (JSON.stringify(l2) !== JSON.stringify(l)) await lr.update({ json: JSON.stringify(l2), maj: FV.serverTimestamp(), par: qui });
+    }
+    await ref.set({ [AMORCE_JDB.cle]: true }, { merge: true });
+    if (change) { progsAdmin = []; if ($("#sel-mode") && !selAdmin) adminAccueil(); }   // « Mes commerces » affiché : nouveaux noms tout de suite
   }
   let amorceGroupesFaite = false;
   async function amorcerGroupes() {
