@@ -92,6 +92,85 @@ select:invalid,select.vide{color:var(--muted)}
 .accord input:checked+.coche{background:var(--accent);border-color:var(--accent)}
 .accord input:checked+.coche::after{content:"";width:6px;height:11px;border:solid var(--on-accent);border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
 .accord input:focus-visible+.coche{outline:2px solid var(--accent);outline-offset:2px}
+/* exemples dans les champs : gris clair, ils disparaissent dès que le client écrit */
+input::placeholder{color:#7f8ba0;opacity:1}
+
+/* 🎀 Jeff de Bruges (Rabat, Kénitra) : photo en haut, fondu vers le chocolat, formulaire dans une carte claire */
+body.fond-jeff{--accent:#5FBFC2;--on-accent:#1E0F0B;background:#2A1410;overflow-x:hidden;color-scheme:dark}
+.fond-jeff .fond-haut{position:relative;width:100vw;margin-left:calc(50% - 50vw);margin-top:calc(-1 * max(18px, env(safe-area-inset-top)));
+  height:clamp(190px,54vw,300px);overflow:hidden;background:#2A1410}
+.fond-jeff .fond-haut img{display:block;width:100%;height:100%;object-fit:cover;object-position:49% 31%}
+.fond-jeff .fond-haut::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(to bottom,rgb(42 20 16/0) 0%,rgb(42 20 16/0) 52%,rgb(42 20 16/.45) 72%,rgb(42 20 16/.85) 88%,#2A1410 100%)}
+.fond-jeff .brand{position:relative;z-index:1;margin:-30px 2px 16px}
+.fond-jeff .brand .lg,.fond-jeff .brand .ini{width:56px;height:56px;border-radius:16px;box-shadow:0 10px 26px -8px rgb(0 0 0/.6),0 0 0 3px rgb(255 255 255/.92)}
+.fond-jeff .brand .lg{background:#fff}
+.fond-jeff .brand .ini{background:#5FBFC2;color:#1E0F0B}
+.fond-jeff .brand b{color:#FFF8F2;letter-spacing:-.2px}
+.fond-jeff .brand small{color:rgb(255 236 222/.72)}
+.fond-jeff .paper{--fg:#2A1410;--muted:#7A645B;--line:#E9DED6;--bg:#F7F1EC;--bad:#C0392B;color-scheme:light;
+  background:#FFFCF9;border:0;border-radius:26px;padding:22px 20px;color:var(--fg);box-shadow:0 30px 70px -30px rgb(0 0 0/.75),0 1px 0 rgb(255 255 255/.6) inset}
+.fond-jeff .paper h2{color:#2A1410;letter-spacing:-.3px}
+.fond-jeff .paper label,.fond-jeff .paper .lbl-g{color:#5E4A42;font-weight:500}
+.fond-jeff .paper input{background:#F7F1EC;border-color:#E9DED6;color:#2A1410}
+.fond-jeff .paper input::placeholder{color:#B8A9A0}
+.fond-jeff .paper input:focus,.fond-jeff .paper select:focus{outline:2px solid #3FA9AD;outline-offset:-1px;background:#fff}
+.fond-jeff .paper select{color:#2A1410;background-color:#F7F1EC;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%237A645B' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.fond-jeff .paper select.vide{color:#A8978D}
+.fond-jeff .paper .accord{background:#F7F1EC;border-color:#E9DED6;color:#2A1410}
+.fond-jeff .paper .accord .coche{border-color:#A8938A;background:#fff}
+.fond-jeff .paper .accord input:checked+.coche{background:#5FBFC2;border-color:#5FBFC2}
+.fond-jeff .paper .accord input:checked+.coche::after{border-color:#1E0F0B}
+.fond-jeff .paper .tip{color:#7A645B}
+.fond-jeff .paper .tip b{color:#2A1410}
+.fond-jeff .btn.primary{background:#5FBFC2;border-color:#5FBFC2;color:#1E0F0B;font-weight:700;box-shadow:0 12px 26px -12px rgb(95 191 194/.85)}
+.fond-jeff .btn.primary:active{transform:scale(.985)}
+.fond-jeff .invite{background:rgb(95 191 194/.16);border-color:rgb(95 191 194/.45);color:#FFF8F2}
+.fond-jeff main>.tip,.fond-jeff .foot,.fond-jeff .foot a{color:rgb(255 236 222/.7)}
+.fond-jeff main>.tip b{color:#FFF8F2}
+/* 🎫 après l'inscription : « Carte créée ! », bouton Wallet officiel, carte façon Apple Wallet */
+.fond-jeff .fond-haut+:not(.brand){position:relative;z-index:1;margin-top:-34px}
+.jcree{text-align:center;margin:0 0 14px;color:#FFF8F2}
+.jcree .jcoche{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#5FBFC2;color:#1E0F0B;font-size:24px;font-weight:800;
+  box-shadow:0 0 0 4px rgb(42 20 16/.9),0 12px 28px -10px rgb(95 191 194/.9);margin-bottom:8px}
+.jcree h1{margin:0;font-size:28px;line-height:1.1;font-weight:700;letter-spacing:-.5px;color:#FFF8F2}
+.jcree p{margin:4px 0 0;color:rgb(255 236 222/.78);font-size:15.5px}
+.jcree .jplus{color:#FFF8F2;font-weight:600}
+.fond-jeff .msg.jmsg{background:rgb(255 248 242/.1);color:#FFF8F2;border:1px solid rgb(255 248 242/.14);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.fond-jeff .wbadge{width:88%;max-width:400px;margin:2px auto 18px}
+.fond-jeff .wbadge img{width:100%;height:auto}
+.fond-jeff .wbadge.sans{width:max-content}
+.jbravo{display:flex;align-items:center;gap:12px;background:#FBF4EA;color:#2A1410;border-radius:18px;padding:13px 16px;margin:0 0 16px;font-size:15.5px;font-weight:600;line-height:1.35;
+  box-shadow:0 18px 40px -22px rgb(0 0 0/.8)}
+.jbravo svg{flex:none;width:42px;height:42px;border-radius:50%;background:rgb(6 184 187/.14);padding:5px}
+.wcarte{--wc-r:16px;position:relative;border-radius:var(--wc-r);background:var(--wc-fond);color:var(--wc-txt);overflow:hidden;margin:0 0 16px;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,Roboto,"Noto Sans Arabic","Segoe UI",sans-serif;
+  box-shadow:0 34px 70px -28px rgb(0 0 0/.85),0 0 0 1px rgb(255 255 255/.08) inset}
+.wc-haut{display:flex;align-items:center;gap:10px;padding:12px 14px 11px}
+.wc-logo{flex:none;width:44px;height:44px;border-radius:10px;background:#fff;display:grid;place-items:center;overflow:hidden}
+.wc-logo img{width:100%;height:100%;object-fit:contain;display:block}
+.wc-logo.ini{color:var(--wc-fond);font-weight:700;font-size:20px}
+.wc-nom{flex:1;min-width:0;font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wc-champ{display:flex;flex-direction:column;min-width:0}
+.wc-champ small{font-size:12.5px;font-weight:700;letter-spacing:.05em;color:var(--wc-lbl);line-height:1.3}
+.wc-champ span{font-size:18px;font-weight:400;line-height:1.25;overflow-wrap:anywhere}
+.wc-compte{flex:none;text-align:right}
+.wc-compte span{font-size:21px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wc-bande{position:relative;aspect-ratio:750/246;overflow:hidden}
+.wc-bande img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.wc-voile{position:absolute;inset:0;background:linear-gradient(to bottom,color-mix(in srgb,var(--wc-voile) 50%,transparent),color-mix(in srgb,var(--wc-voile) 70%,transparent))}
+.wc-bande svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.wc-new{transform-box:fill-box;transform-origin:center;animation:wcpop .7s cubic-bezier(.2,1.4,.4,1) both}
+@keyframes wcpop{0%{opacity:0;scale:.4}100%{opacity:1;scale:1}}
+.wc-champs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,max-content);gap:14px;padding:12px 14px 0}
+.wc-client{text-align:right;max-width:44vw}
+.wc-client span{unicode-bidi:isolate;font-weight:500}
+.wc-reste{padding:10px 14px 0}
+.wc-qr{margin:14px auto 16px;width:max-content;max-width:calc(100% - 28px);background:#fff;border-radius:12px;padding:10px 10px 7px;text-align:center;color:#1c1c1e}
+.wc-qr svg{width:172px;height:172px;display:block}
+.wc-qr small{display:block;margin-top:4px;font-size:11.5px;color:#6b6b70}
+@media (prefers-reduced-motion:reduce){.wc-new{animation:none}}
 .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-weight:600;font-size:16px;text-decoration:none;cursor:pointer}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .btn:disabled{opacity:.5}
@@ -124,6 +203,6 @@ select:invalid,select.vide{color:var(--muted)}
 <script src="/assets/js/qrgen.js"></script>
 <script src="/assets/js/wallet-config.js?v=1"></script>
 <script src="/assets/js/preavis.js?v=2"></script>
-<script src="/f/fid.js?v=16"></script>
+<script src="/f/fid.js?v=19"></script>
 </body>
 </html>

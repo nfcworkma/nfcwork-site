@@ -60,7 +60,7 @@
   const IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   // Apple Wallet : le bouton n'apparaît que quand le serveur est configuré (certificat Apple en place)
   let APPLE = false;
-  if (WALLET && IOS) fetch(WALLET + "/apple/etat").then(r => r.json()).then(j => { if (j && j.pret) { APPLE = true; if (carte && prog && app.querySelector(".qrbox") && !app.querySelector(".awallet")) rendreCarte(); } }).catch(() => {});
+  if (WALLET && IOS) fetch(WALLET + "/apple/etat").then(r => r.json()).then(j => { if (j && j.pret) { APPLE = true; if (carte && prog && app.querySelector(".qrbox, .wcarte") && !app.querySelector(".awallet")) rendreCarte(); } }).catch(() => {});
   const walletSync = cid => { if (WALLET && cid) fetch(WALLET + "/google/sync?c=" + encodeURIComponent(cid), { mode: "no-cors", keepalive: true }).catch(() => {}); };
   // 🤝 parrainage : Cloud Function kiffyParrainage (déclarer un filleul, retenir le téléphone du parrain)
   const FN = "https://europe-west1-nfcwork-espace.cloudfunctions.net/kiffyParrainage";
@@ -143,6 +143,66 @@
     im.src = src; return "";
   };
   const tamponPlein = (p, i, obj) => i === obj - 1 ? "🎁" : logoSrc(p) ? `<i class="lr ${formeLogo(logoSrc(p)) || "entier"}"><img src="${esc(logoSrc(p))}" alt=""></i>` : "✓";
+  // 🎀 fond d'inscription propre à un commerce (les autres gardent le fond habituel)
+  const FONDS = { "jeef-de-bruges-rabat": "jeff", "jeff-de-bruges-kenitra": "jeff" };
+  const IMG_FOND = { jeff: "/assets/img/fonds/jeff-de-bruges" };
+  const fondHaut = k => { const b = IMG_FOND[k], t = "(max-width: 700px) 700px, 100vw";
+    return `<div class="fond-haut" aria-hidden="true"><picture><source type="image/webp" srcset="${b}-1400.webp 1400w, ${b}-2250.webp 2250w" sizes="${t}">
+      <img src="${b}-1400.jpg" srcset="${b}-1400.jpg 1400w, ${b}-2250.jpg 2250w" sizes="${t}" alt="" width="2250" height="738" decoding="async" fetchpriority="high"></picture></div>`; };
+  // 🎫 carte façon Apple Wallet (commerces de FONDS seulement) : mêmes couleurs, textes et bandeau que le Worker wallet/worker.js
+  const IMG_CARTE = { jeff: "/assets/img/fonds/jeff-de-bruges-carte" };
+  const rgbDe = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const clairRgb = a => (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) > 170;
+  const mixRgb = (a, c, t) => a.map((v, i) => Math.round(v * (1 - t) + c[i] * t));
+  const rgbCss = a => `rgb(${a.join(" ")})`;
+  // prénom tel qu'écrit par le client, avec une majuscule au début de chaque partie (« fatima-zahra » → « Fatima-Zahra ») ; l'arabe reste tel quel
+  const prenomAffiche = v => String(v || "").trim().replace(/\s+/g, " ").replace(/(^|[\s-])(\p{Ll})/gu, (m, a, b) => a + b.toLocaleUpperCase("fr")) || "Client";
+  // 🎁 récompense prête : cadre crème, texte chocolat, cadeau turquoise ; « remise de -20 % » si la récompense est un pourcentage
+  function bravoJeff(p) {
+    const pc = (String(p.recompense || "").match(/-?\s?\d+(?:[.,]\d+)?\s?%/) || [""])[0].replace(/^-\s/, "-").replace(/\s?%$/, "\u00a0%");
+    const col = /^#[0-9a-f]{6}$/i.test(p.couleur || "") ? p.couleur : "#06b8bb";
+    return `<div class="jbravo" role="status"><svg viewBox="-.66 -.66 1.32 1.32" aria-hidden="true"><g transform="translate(0 .06)"><rect x="-.42" y="-.08" width=".84" height=".5" fill="${col}"/><rect x="-.5" y="-.3" width="1" height=".24" fill="${col}"/>
+      <rect x="-.07" y="-.3" width=".14" height=".72" fill="#FBF4EA"/><rect x="-.5" y="-.21" width="1" height=".08" fill="#FBF4EA"/>
+      <path d="M0-.3L-.28-.52-.3-.36Z M0-.3L.28-.52.3-.36Z" fill="none" stroke="${col}" stroke-width=".09" stroke-linejoin="round"/></g></svg>
+      <span>${pc ? `Bravo ! Votre remise de ${esc(pc)} est prête. Montrez cette carte à la caisse.` : `Bravo ! Votre récompense est prête : ${esc(p.recompense)}. Montrez cette carte à la caisse.`}</span></div>`;
+  }
+  function carteWallet(k, p, c, obj, pts, nouveau) {
+    const fond = rgbDe(/^#[0-9a-f]{6}$/i.test(p.couleur || "") ? p.couleur : "#1e90ff"), pale = clairRgb(fond);
+    const txt = pale ? [20, 20, 20] : [255, 255, 255], lbl = pale ? [60, 60, 60] : mixRgb(fond, [0, 0, 0], 0.72);   // étiquettes foncées : lisibles en plein jour
+    const u = unite(p), pret = pts >= obj, n = Math.min(obj, pts), reste = obj - n, logo = logoSrc(p);
+    const uniteN = q => q === 1 ? u.replace(/s$/, "") : u;
+    // bandeau : même grille que le Worker (750 × 246), photo assombrie à la couleur du commerce
+    const W = 750, H = 246, rangs = obj <= 5 ? 1 : 2, cols = Math.ceil(obj / rangs), cw = (W - 70) / cols, ch = (H - 26) / rangs, r = Math.min(cw, ch) * 0.39;
+    const D = 2 * (r - Math.max(2, Math.round(r * 0.09))), L = D * 0.72;
+    const voile = rgbCss(mixRgb(fond, [0, 0, 0], 0.45)), coche = pale ? rgbCss(mixRgb(fond, [0, 0, 0], 0.45)) : rgbCss(fond), ruban0 = rgbCss(mixRgb(fond, [0, 0, 0], 0.1));
+    const cadeau = (col, ruban) => `<g transform="scale(${r.toFixed(2)})"><rect x="-.42" y="-.08" width=".84" height=".5" fill="${col}"/><rect x="-.5" y="-.3" width="1" height=".24" fill="${col}"/>
+      <rect x="-.07" y="-.3" width=".14" height=".72" fill="${ruban}"/><rect x="-.5" y="-.21" width="1" height=".08" fill="${ruban}"/>
+      <path d="M0-.3L-.28-.52-.3-.36Z M0-.3L.28-.52.3-.36Z" fill="none" stroke="${col}" stroke-width=".09" stroke-linejoin="round"/></g>`;
+    const circ = 2 * Math.PI * (r - 1.5), pas = circ / 18;
+    const ronds = Array.from({ length: obj }, (_, i) => {
+      const cx = 35 + cw * (i % cols + 0.5), cy = 13 + ch * (Math.floor(i / cols) + 0.5), dernier = i === obj - 1, t = `translate(${cx.toFixed(1)} ${cy.toFixed(1)})`;
+      if (i < n) return `<g transform="${t}" class="${nouveau && i === n - 1 ? "wc-new" : ""}"><circle cy="2" r="${r.toFixed(1)}" fill="#000" opacity=".18"/><circle r="${r.toFixed(1)}" fill="#fff"/>${
+        dernier ? cadeau(coche, "#fff") : logo ? `<image href="${esc(logo)}" x="${(-L / 2).toFixed(1)}" y="${(-L / 2).toFixed(1)}" width="${L.toFixed(1)}" height="${L.toFixed(1)}" clip-path="url(#wc-rond)" preserveAspectRatio="xMidYMid meet"/>`
+        : `<path d="M${-.36 * r} ${.02 * r}L${-.1 * r} ${.28 * r}L${.4 * r} ${-.26 * r}" fill="none" stroke="${coche}" stroke-width="${.17 * r}" stroke-linecap="round" stroke-linejoin="round"/>`}</g>`;
+      return `<g transform="${t}"><circle r="${r.toFixed(1)}" fill="#fff" opacity=".08"/><circle r="${(r - 1.5).toFixed(1)}" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="3" stroke-dasharray="${(pas * .55).toFixed(2)} ${(pas * .45).toFixed(2)}"/>${dernier ? cadeau("#fff", ruban0) : ""}</g>`;
+    }).join("");
+    const b = IMG_CARTE[k];
+    return `<section class="wcarte" aria-label="Carte fidélité ${esc(p.nom || "")}" style="--wc-fond:${rgbCss(fond)};--wc-txt:${rgbCss(txt)};--wc-lbl:${rgbCss(lbl)};--wc-voile:${voile}">
+      <div class="wc-haut">${logo ? `<span class="wc-logo"><img src="${esc(logo)}" alt=""></span>` : `<span class="wc-logo ini">${esc((p.nom || "?").trim()[0].toUpperCase())}</span>`}
+        <b class="wc-nom">${esc(String(p.nom || "").slice(0, 30))}</b>
+        <div class="wc-champ wc-compte"><small>${esc(u.toUpperCase())}</small><span>${n} / ${obj}</span></div></div>
+      <div class="wc-bande">${b ? `<picture><source type="image/webp" srcset="${b}.webp"><img src="${b}.jpg" alt="" width="1125" height="369" decoding="async"></picture>` : ""}<i class="wc-voile"></i>
+        <svg viewBox="0 0 ${W} ${H}" aria-label="${n} ${esc(uniteN(n))} sur ${obj}" role="img"><defs><clipPath id="wc-rond"><circle r="${(D / 2).toFixed(1)}"/></clipPath></defs>${ronds}</svg></div>
+      <div class="wc-champs"><div class="wc-champ wc-recomp"><small>RÉCOMPENSE</small><span>${esc(String(p.recompense || "Cadeau").slice(0, 40))}</span></div>
+        <div class="wc-champ wc-client"><small>CLIENT</small><span dir="auto">${esc(prenomAffiche(c.nom))}</span></div></div>
+      <div class="wc-champ wc-reste"><small>${pret ? "BRAVO" : "IL VOUS MANQUE"}</small><span>${pret ? "🎁 Récompense prête !" : `${reste} ${esc(uniteN(reste))}`}</span></div>
+      <div class="wc-qr">${window.QRGEN.svg(SITE + "/f/?c=" + c.id, { marge: 2 })}<small>${p.modeClient === "caisse" ? "Code de votre carte (pour la récompense)" : "Montrez ce code à la caisse"}</small></div>
+    </section>`;
+  }
+  function fondPage(k) {
+    document.body.classList.toggle("fond-jeff", k === "jeff");
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = k === "jeff" ? "#2A1410" : "#05080f";
+  }
   const pied = `<div class="foot">Carte fidélité par <a href="${SITE}" target="_blank" rel="noopener"><b>NFC WORK</b></a></div>`;
   // abonnement NFC WORK : programme coupé à la main (actif:false) ou date de coupure dépassée (expire)
   const jourLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -164,6 +224,27 @@
     const p = prog, c = carte, obj = Math.max(1, p.objectif || 10), pts = c.points || 0, pret = pts >= obj;
     const tampons = p.type !== "montant" && obj <= 15;
     const reste = Math.max(0, obj - pts);
+    const k = FONDS[c.pid] && obj <= 20 ? FONDS[c.pid] : "";
+    if (k) {   // 🎫 Jeff de Bruges : photo du formulaire en haut, bouton Wallet officiel juste sous « Carte créée ! », carte façon Wallet
+      fondPage(k);
+      const cree = msg && /\bcree\b/.test(msg[0]);
+      app.innerHTML = `${fondHaut(k)}
+        ${cree ? `<div class="jcree"><span class="jcoche" aria-hidden="true">✓</span><h1>Carte créée !</h1><p>Ajoutez-la à votre Wallet</p>${msg[2] ? `<p class="jplus">${msg[2]}</p>` : ""}</div>`
+          : msg ? `<div class="msg ${msg[0]} jmsg">${msg[1]}</div>` : ""}
+        ${badgeWallet(c, true)}
+        ${voteBloc()}
+        ${pret ? bravoJeff(p) : ""}
+        ${carteWallet(k, p, c, obj, pts, nouveau)}
+        ${p.lienAvis && !c.avisOk ? `<a class="avisbtn" href="${esc(p.lienAvis)}" target="_blank" rel="noopener">⭐ Laissez-nous un avis Google : <b>+1 point offert</b><small>Ensuite, montrez votre carte à la caisse.</small></a>` : ""}
+        ${parrainBloc()}
+        ${p.modeClient === "caisse" ? `<div class="msg info">📱 À chaque visite : scannez le QR affiché sur le téléphone de la caisse, le point s’ajoute tout seul.</div>` : ""}
+        <p class="tip">${esc(regle(p))}${p.guide ? "<br>" + p.guide.split(/\n+/).filter(Boolean).map(esc).join(" · ") : ""}</p>
+        <p class="tip">📲 Gardez votre carte : ${IOS && APPLE ? "touchez le bouton <b>Apple Wallet</b> : elle reste dans votre iPhone avec le logo" : IOS ? "<b>Partager</b> → <b>Sur l’écran d’accueil</b>" : WALLET ? "touchez <b>Ajouter à Google Wallet</b> : elle reste dans votre téléphone avec le logo" : "<b>⋮</b> → <b>Ajouter à l’écran d’accueil</b>"}.</p>
+        ${pro ? `<div class="pro"><b>Espace commerçant</b><a class="btn primary" href="/espace/fidelite.html#c=${esc(c.id)}">Ouvrir cette carte (ajouter des points)</a></div>` : ""}
+        ${pied}`;
+      tenterAutoWallet();
+      return;
+    }
     app.innerHTML = `${brand(p)}
       ${msg ? `<div class="msg ${msg[0]}">${msg[1]}</div>` : ""}
       ${badgeWallet(c)}
@@ -227,8 +308,9 @@
     tenterAutoWallet();
   }
   // 📲 le bouton Wallet officiel, tout en haut : Apple sur iPhone, Google sur Android
-  function badgeWallet(c) {
+  function badgeWallet(c, officiel) {
     if (!WALLET) return "";
+    if (officiel && IOS) return APPLE ? `<a class="wbadge awallet abadge" href="${WALLET}/apple/pass?c=${encodeURIComponent(c.id)}" rel="noopener" aria-label="Ajouter à Apple Wallet"><img src="/assets/wallet/badge-apple.svg" alt="Ajouter à Apple Wallet" width="166" height="51"></a>` : "";
     if (!IOS) return `<a class="wbadge" href="${WALLET}/google/save?c=${encodeURIComponent(c.id)}" rel="noopener" aria-label="Ajouter à Google Wallet"><img src="/assets/wallet/badge-google-fr.svg" alt="Ajouter à Google Wallet" onerror="this.parentNode.classList.add('sans')"><span>Ajouter à <b>Google Wallet</b></span></a>`;
     if (APPLE) return `<a class="abtn awallet" href="${WALLET}/apple/pass?c=${encodeURIComponent(c.id)}" rel="noopener"><img src="/assets/wallet/apple-wallet-icon.png" alt="" width="34" height="34"><span>Ajouter à<b>Apple Wallet</b></span></a>`;
     return "";
@@ -280,6 +362,7 @@
     }, 8000);
   }
   async function ouvrirCarte(cid, msg, nouveau) {
+    fondPage("");
     carte = await lire("fidCartes/" + cid);
     if (!carte) { etat("Carte introuvable", "Demandez une nouvelle carte au commerçant."); return; }
     prog = await lire("fidProgrammes/" + carte.pid);
@@ -326,6 +409,14 @@
      le client qui recrée sa carte (application ajoutée à l'écran d'accueil, autre navigateur, nouveau téléphone…)
      retrouve SA carte avec ses points, au lieu d'en créer une deuxième */
   const telNorm = t => { const d = String(t || "").replace(/\D/g, ""); return d.slice(-9); };
+  // affichage pendant la saisie : 06 12 34 56 78 · +212 6 12 34 56 78 · 00212 6 12 34 56 78 (rien d'autre n'est modifié)
+  const telAffiche = v => {
+    const plus = /^\s*\+/.test(v), d = String(v).replace(/\D/g, "");
+    const paires = x => x.replace(/(\d{2})(?=\d)/g, "$1 ");
+    if (plus && d.startsWith("212")) return ("+212 " + (d.length > 3 ? d.slice(3, 4) + (d.length > 4 ? " " + paires(d.slice(4)) : "") : "")).trim();
+    if (d.startsWith("00212")) return ("00212 " + (d.length > 5 ? d.slice(5, 6) + (d.length > 6 ? " " + paires(d.slice(6)) : "") : "")).trim();
+    return (plus ? "+" : "") + paires(d);
+  };
   // ✉️ format de l'e-mail (même motif que les règles Firestore de fidClients)
   const mailOk = m => m.length <= 120 && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(m) && !/\.\.|^\.|\.@|@-|-\./.test(m);
   // 🎂 date de naissance : "AAAA-MM-JJ", "" si rien n'est choisi, false si incomplète ou impossible (31 février, dans le futur…)
@@ -361,15 +452,16 @@
     const modeMail = ["facultatif", "obligatoire"].includes(prog.emailMode) ? prog.emailMode : "off";
     const anMax = new Date().getFullYear();
     const opt = (v, t) => `<option value="${v}">${t}</option>`;
-    app.innerHTML = `${brand(prog)}
+    const fond = FONDS[pid] || ""; fondPage(fond);
+    app.innerHTML = `${fond ? fondHaut(fond) : ""}${brand(prog)}
       ${invite ? `<div class="invite">🤝 Un ami vous invite chez <b>${esc(prog.nom)}</b>.${bonusI > 0 ? ` Votre 1re visite vous rapporte <b>${esc(nbTampons(prog, bonusI))} en plus</b>.` : ""}</div>` : ""}
       <div class="paper"><h2>Votre carte fidélité</h2><p>${esc(regle(prog))}. C’est gratuit, sans application.</p>
       ${prog.guide ? `<ol style="color:var(--muted);margin:0 0 16px;padding-inline-start:20px;line-height:1.6">${prog.guide.split(/\n+/).filter(Boolean).map(l => `<li>${esc(l)}</li>`).join("")}</ol>` : ""}
       <form id="jf" novalidate>
-      <div class="duo"><label>Prénom<input id="jn" required maxlength="60" autocomplete="given-name" autocapitalize="words" enterkeyhint="next"></label>
-      <label>Nom<input id="jnf" required maxlength="60" autocomplete="family-name" autocapitalize="words" enterkeyhint="next"></label></div>
-      <label>Téléphone<input id="jt" type="tel" inputmode="tel" required maxlength="30" autocomplete="tel" placeholder="06 12 34 56 78" enterkeyhint="next"></label>
-      ${modeMail === "off" ? "" : `<label>E-mail${modeMail === "facultatif" ? ` <span class="fac">facultatif</span>` : ""}<input id="jmail" type="email" inputmode="email" maxlength="120" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="prenom@exemple.com" ${modeMail === "obligatoire" ? "required" : ""}></label>`}
+      <div class="duo"><label>Prénom<input id="jn" required maxlength="60" autocomplete="given-name" autocapitalize="words" enterkeyhint="next" placeholder="Votre prénom"></label>
+      <label>Nom<input id="jnf" required maxlength="60" autocomplete="family-name" autocapitalize="words" enterkeyhint="next" placeholder="Votre nom"></label></div>
+      <label>Téléphone<input id="jt" type="tel" inputmode="tel" required maxlength="30" autocomplete="tel" placeholder="06 XX XX XX XX" enterkeyhint="next"></label>
+      ${modeMail === "off" ? "" : `<label>E-mail${modeMail === "facultatif" ? ` <span class="fac">facultatif</span>` : ""}<input id="jmail" type="email" inputmode="email" maxlength="120" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="votremail@gmail.com" ${modeMail === "obligatoire" ? "required" : ""}></label>`}
       <div class="lbl-g">Date de naissance <span class="fac">facultatif</span></div>
       <div class="dn"><select id="jj" aria-label="Jour de naissance">${opt("", "Jour")}${Array.from({ length: 31 }, (_, i) => opt(String(i + 1).padStart(2, "0"), i + 1)).join("")}</select>
         <select id="jm" aria-label="Mois de naissance">${opt("", "Mois")}${["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"].map((m, i) => opt(String(i + 1).padStart(2, "0"), m)).join("")}</select>
@@ -380,10 +472,20 @@
       <p class="tip" style="margin:12px 0 0">Vous avez déjà une carte ? Entrez le <b>même numéro</b> : vous retrouvez votre carte et vos points.</p></div>
       <p class="tip">Vos informations servent seulement à votre carte chez ${esc(prog.nom)}.${modeMail === "off" ? "" : " Vous recevez ses offres par e-mail seulement si vous cochez la case, et vous pouvez vous désinscrire à tout moment."}</p>${pied}`;
     app.querySelectorAll(".dn select").forEach(s => { const m = () => s.classList.toggle("vide", !s.value); m(); s.addEventListener("change", m); });
+    const jt = document.getElementById("jt");
+    jt.addEventListener("input", () => {
+      const avant = jt.value, pos = jt.selectionStart == null ? avant.length : jt.selectionStart;
+      const utiles = avant.slice(0, pos).replace(/[^\d+]/g, "").length;   // chiffres (et +) avant le curseur
+      const apres = telAffiche(avant);
+      if (apres === avant) return;
+      jt.value = apres;
+      let i = 0, n = 0; while (i < apres.length && n < utiles) { if (/[\d+]/.test(apres[i])) n++; i++; }
+      try { jt.setSelectionRange(i, i); } catch (e) {}
+    });
     document.getElementById("jf").onsubmit = async e => {
       e.preventDefault();
       const val = id => { const x = document.getElementById(id); return x ? x.value.replace(/\s+/g, " ").trim() : ""; };
-      const nom = val("jn"), nomF = val("jnf"), tel = val("jt"), b = e.target.querySelector("button"), err = document.getElementById("je");
+      const nom = val("jn"), nomF = val("jnf"), tel = val("jt").replace(/\s/g, ""), b = e.target.querySelector("button"), err = document.getElementById("je");
       const mail = val("jmail").replace(/\s/g, "").toLowerCase(), offres = !!(document.getElementById("joffres") || {}).checked;
       const jj = val("jj"), jm = val("jm"), ja = val("ja");
       const faute = (msg, id) => { err.textContent = msg; const x = id && document.getElementById(id); if (x) x.focus(); };
@@ -430,7 +532,8 @@
         let parr = null;
         if (invite) parr = await parrainFn({ action: "filleul", cid, ref: REF, appareil: appareil() });
         autoWallet = cid;
-        await ouvrirCarte(cid, ["ok", "✓ Carte créée ! Ajoutez-la à votre Wallet 👇" + (parr && parr.ok && parr.bonus > 0 ? `<br>🎁 ${esc(nbTampons(prog, parr.bonus))} en plus à votre 1re visite.` : "")]);
+        const bonus = parr && parr.ok && parr.bonus > 0 ? `🎁 ${esc(nbTampons(prog, parr.bonus))} en plus à votre 1re visite.` : "";
+        await ouvrirCarte(cid, ["ok cree", "✓ Carte créée ! Ajoutez-la à votre Wallet 👇" + (bonus ? "<br>" + bonus : ""), bonus]);
       } catch (x) {
         // créée entre-temps (double clic, deux onglets) → on l'ouvre
         if (cid && x && x.status === 409) { const ex = await lire("fidCartes/" + cid).catch(() => null); if (ex) { lsSet("nfcwork-fid-" + pid, cid); await ouvrirCarte(cid); return; } }
@@ -442,6 +545,7 @@
 
   /* ---------- employé : ses points du mois (lecture seule) ---------- */
   async function employe(eid) {
+    fondPage("");
     const em = await lire("fidEmployes/" + eid);
     if (!em) { etat("Code inconnu", "Ce code employé n’existe pas."); return; }
     prog = await lire("fidProgrammes/" + em.pid);
