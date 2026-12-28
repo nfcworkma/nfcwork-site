@@ -485,3 +485,19 @@ body.sombre #toast { background: var(--vert); color: var(--noir); }
 .sel-recap { max-height: 38vh; overflow-y: auto; padding-top: 2px; padding-bottom: 2px; }
 .sel-recap .ligne:last-child { border-bottom: 0; }
 .sel-ligne .txt .tag, .sel-recap .txt .tag { margin-top: 5px; }
+
+/* 🎟️ aperçu de la carte : bandeau dessiné comme la vraie carte Apple Wallet (750 × 246, positions en %) */
+.apercu .bd.bd-w { height: auto; aspect-ratio: 750 / 246; position: relative; overflow: hidden; }
+.apercu .bd-w .tw { position: absolute; aspect-ratio: 1; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: 1.4px dashed transparent; }
+.apercu .bd-w .tw.plein { background: #FFFFFF; border: 0; box-shadow: 0 1px 0 rgba(0, 0, 0, .18); }
+.apercu .bd-w .tw svg { width: 52%; height: 52%; }
+.apercu .bd-w .tw .lr { width: 82%; height: 82%; }
+.apercu .bd-w .jauge-w { position: absolute; left: 8%; right: 20%; top: 50%; height: 13.8%; transform: translateY(-50%); border-radius: 999px; overflow: hidden; }
+.apercu .bd-w .jauge-w i { display: block; height: 100%; border-radius: 999px; }
+.apercu .bd-w .cadeau-w { left: 81.7%; top: 28.9%; width: 13.9%; }
+.apercu .bd-w .lr img { position: static; inset: auto; width: 74%; height: 74%; object-fit: contain; }
+.apercu .bd-w .lr.plein img { width: 100%; height: 100%; object-fit: cover; }
+/* 💰 Mon argent (admin) */
+.a-completer { color: #D97706; font-weight: 700; }
+.ca.argent .t { font-weight: 700; }
+.argent-l .txt > span + span { margin-top: 1px; }

@@ -21,6 +21,176 @@ window.KiffyAdminModule = function (K) {
   const charger = async () => { try { await K.chargerAdmin(); } catch (e) { erreur(e); } };
   const nomP = pid => (K.progs.find(p => p.id === pid) || K.archives.find(p => p.id === pid) || { nom: pid || "—" }).nom;
 
+  /* ================= 💰 MON ARGENT (haut de Statistiques) : relié aux abonnements (fidProgrammes.kiffy) et aux échéances (kiffyPaiements) =================
+     Prévu = échéances du mois (et installations créées ce mois) des commerces qui comptent : ni en pause, ni en essai, ni résiliés, ni archivés.
+     Encaissé = tout ce qui a été payé ce mois-ci. Reste = échéances du mois pas encore payées. En retard = échéances des mois passés pas payées.
+     Aucun montant n'est inventé : un prix absent s'affiche « À compléter ». */
+  let argentMasque = (() => { try { return localStorage.getItem("kiffy-argent-masque") === "1"; } catch (e) { return false; } })();
+  let filtreArgent = "tous", rechercheArgent = "";
+  const AC = `<span class="a-completer">À compléter</span>`;
+  const compteDansPrevu = p => !p.arch && p.actif !== false && !(p.essai && p.expire && p.expire >= auj()) && !(p.kiffy && p.kiffy.resilie);
+  const moisDuPaiement = x => x.mois === "installation" ? K.moisCle(ms(x.cree) || Date.now()) : String(x.mois || "");
+  // tarif de l'abonnement (le même que celui des échéances) ; null = pas d'abonnement Kiffy → « À compléter »
+  function tarifDe(p) {
+    const k = p.kiffy; if (!k) return null;
+    if (k.formule === "pack") {
+      const per = K.PERIODES_KIFFY[k.periode] || K.PERIODES_KIFFY.mois, prix = k.prix != null ? k.prix : ((K.PACKS_KIFFY[k.pack] || {})[k.periode || "mois"]);
+      return prix == null ? null : { prix: +prix, per, parMois: +prix / per.n };
+    }
+    const m = k.mensuel != null ? +k.mensuel : K.TARIF.mensuel;
+    return { prix: m, per: K.PERIODES_KIFFY.mois, parMois: m };
+  }
+  const montant = n => argentMasque ? "•••" : dh(n);
+  function totauxArgent() {
+    const k = K.moisCle(), P = {}; K.progs.forEach(p => (P[p.id] = p));
+    const vivants = K.paiements.filter(x => !x.annule && P[x.pid]);
+    const duMois = vivants.filter(x => moisDuPaiement(x) === k && compteDansPrevu(P[x.pid]));
+    return {
+      prevu: duMois.reduce((s, x) => s + (+x.montant || 0), 0),
+      encaisse: K.paiements.filter(x => x.paye && !x.annule && K.moisCle(ms(x.payeLe)) === k).reduce((s, x) => s + (+x.montant || 0), 0),
+      reste: duMois.filter(x => !x.paye).reduce((s, x) => s + (+x.montant || 0), 0),
+      retard: vivants.filter(x => !x.paye && moisDuPaiement(x) < k).reduce((s, x) => s + (+x.montant || 0), 0)
+    };
+  }
+  const nomEtat = { actif: "Actif", essai: "Essai", pause: "En pause", retard: "En retard", apayer: "À payer" };
+  // état pour l'argent : « En retard » = une échéance d'un mois passé pas payée ; « À payer » = seulement celle du mois en cours
+  const etatArgent = p => {
+    if (p.arch) return "archive"; if (p.actif === false) return "pause"; if (p.essai && p.expire && p.expire >= auj()) return "essai";
+    const k = K.moisCle(), du = K.paiements.filter(x => x.pid === p.id && !x.paye && !x.annule);
+    return du.some(x => moisDuPaiement(x) < k) ? "retard" : du.length ? "apayer" : "actif";
+  };
+  const masquerDH = t => argentMasque ? String(t).replace(/\d[\d\s.,]*\s?DH/g, "••• DH") : t;
+  const filtreDe = (p, f) => f === "tous" || (f === "emails" ? K.emailsActifs(p) : etatArgent(p) === f);
+  function ligneArgent(p) {
+    const t = tarifDe(p), em = K.emailsActifs(p), k = p.kiffy || {}, e = etatArgent(p);
+    const prixMail = !em ? "non" : k.prixEmails != null ? `oui · ${montant(k.prixEmails)}` : `oui · ${AC}`;
+    return `<button class="ligne argent-l" data-ar="${esc(p.id)}"><span class="txt"><b>${esc(p.nom)}</b>
+      <span>${t ? `${montant(t.parMois)} / mois${t.per.n > 1 ? ` (${montant(t.prix)} / ${t.per.court})` : ""}` : AC} · e-mails ${prixMail}</span>
+      <span style="display:block">${esc(masquerDH(echeance(p) || "pas d’échéance"))}</span></span><span class="tag ${{ retard: "rouge", apayer: "jaune", essai: "jaune", pause: "" }[e] ?? "menthe"}">${nomEtat[e] || ""}</span></button>`;
+  }
+  function listeArgent() {
+    const q = sansAccent(rechercheArgent);
+    const L = K.progs.filter(p => filtreDe(p, filtreArgent) && (!q || sansAccent(p.nom + " " + (p.ville || "")).includes(q))).sort((a, b) => String(a.nom).localeCompare(String(b.nom)));
+    return L.length ? L.map(ligneArgent).join("") : `<div class="vide">Aucun commerce.</div>`;
+  }
+  function blocArgent() {
+    const T = totauxArgent(), nb = f => K.progs.filter(p => filtreDe(p, f)).length;
+    return `<div class="ca argent" id="argent"><div class="t" style="display:flex;justify-content:space-between;align-items:center">Mon argent · ${esc(nomMois(K.moisCle()))}<button class="lien" id="ar-oeil" aria-label="${argentMasque ? "Afficher" : "Cacher"} les montants" style="color:inherit">${ic(argentMasque ? "eye-off" : "eye", 20)}</button></div>
+        <div class="m" id="ar-prevu">${argentMasque ? "•••" : dh(T.prevu).replace(" DH", "")} <span>DH prévus</span></div>
+        <div class="g"><div><b id="ar-enc">${montant(T.encaisse)}</b><span>Encaissé</span></div><div><b id="ar-reste">${montant(T.reste)}</b><span>Reste à encaisser</span></div><div class="rouge"><b id="ar-retard">${montant(T.retard)}</b><span>En retard</span></div></div></div>
+      <label class="recherche">${S.loupe}<input id="ar-q" placeholder="Rechercher un commerce" value="${esc(rechercheArgent)}" autocomplete="off"></label>
+      <div class="puces">${[["tous", "Tous"], ["actif", "Actifs"], ["apayer", "À payer"], ["retard", "En retard"], ["essai", "Essai"], ["pause", "En pause"], ["emails", "Option e-mails"]].map(([k, t]) => `<button class="puce${filtreArgent === k ? " on" : ""}" data-fa="${k}">${t} · ${nb(k)}</button>`).join("")}</div>
+      <div class="carte liste" id="ar-liste">${listeArgent()}</div>`;
+  }
+  function brancherArgent() {
+    $("#ar-oeil").onclick = () => { argentMasque = !argentMasque; try { localStorage.setItem("kiffy-argent-masque", argentMasque ? "1" : "0"); } catch (e) {} stats(); };
+    $$(".puces [data-fa]").forEach(b => (b.onclick = () => { filtreArgent = b.dataset.fa; stats(); }));
+    const lignes = () => $$("#ar-liste [data-ar]").forEach(b => (b.onclick = () => argentCommerce(K.progs.find(p => p.id === b.dataset.ar))));
+    $("#ar-q").oninput = e => { rechercheArgent = e.target.value; $("#ar-liste").innerHTML = listeArgent(); lignes(); };
+    lignes();
+  }
+  const rafraichir = async () => { await K.chargerAdmin(true).catch(erreur); stats(); };
+
+  // un commerce : tarif, échéances, Modifier / Pause / Reprendre / Supprimer, paiements
+  function argentCommerce(p) {
+    if (!p) return;
+    const t = tarifDe(p), k = p.kiffy || {}, em = K.emailsActifs(p), enPause = p.actif === false;
+    const paies = K.paiements.filter(x => x.pid === p.id).sort((a, b) => moisDuPaiement(b).localeCompare(moisDuPaiement(a)));
+    const lib = x => `${esc(x.libelle || x.mois)} · ${x.montant != null ? montant(x.montant) : AC}`;
+    const f = feuille(`<h2>${esc(p.nom)}</h2><p class="muted" style="margin:0;font-size:13.5px">${nomEtat[etatArgent(p)] || ""} · ${esc(masquerDH(echeance(p) || "pas d’échéance"))}</p>
+      <div class="carte" style="padding:12px 14px">
+        <div class="kv"><span class="muted">Abonnement</span><b>${t ? `${montant(t.prix)} / ${t.per.court}` : AC}</b></div>
+        <div class="kv"><span class="muted">Prix par boutique</span><b>${k.prixBoutique != null ? montant(k.prixBoutique) : AC}</b></div>
+        <div class="kv"><span class="muted">Nombre de boutiques</span><b>${k.nbBoutiques != null ? k.nbBoutiques : AC}</b></div>
+        <div class="kv"><span class="muted">Option e-mails</span><b>${em ? (k.prixEmails != null ? montant(k.prixEmails) : AC) : "non"}</b></div></div>
+      <div class="actions-g"><button class="btn-noir moyen" id="ac-mod">${ic("pencil", 16)} Modifier</button><button class="btn-clair" id="ac-pause">${ic(enPause ? "player-play" : "player-pause", 16)} ${enPause ? "Reprendre" : "Pause"}</button></div>
+      <div class="titre-sect">Paiements</div>
+      <div class="carte liste">${paies.length ? paies.map(x => `<button class="ligne" data-px="${esc(x.id)}"><span class="txt"><b>${lib(x)}</b><span>${x.annule ? "annulé" : x.paye ? "payé" + (x.mode ? " · " + esc(x.mode) : "") : "à payer"}</span></span></button>`).join("") : `<div class="vide">Aucun paiement.</div>`}</div>
+      <div class="actions-g"><button class="btn-clair" id="ac-pa">${ic("plus", 16)} Ajouter un paiement</button><button class="btn-clair" id="ac-in">${ic("plus", 16)} Ajouter une installation</button></div>
+      <button class="btn-clair danger" id="ac-sup" style="padding:12px">${ic("trash", 16)} Supprimer (archiver)</button><button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
+    const apres = async () => { await K.chargerAdmin(true).catch(erreur); stats(); argentCommerce(K.progs.find(x => x.id === p.id)); };
+    $("#ac-mod", f).onclick = () => { f.remove(); modifierArgent(p); };
+    $("#ac-pause", f).onclick = async () => {
+      if (!(await confirmer(enPause ? `Reprendre ${p.nom} ?` : `Mettre ${p.nom} en pause ?`, enPause ? "Le commerce peut de nouveau ajouter des visites. Il compte de nouveau dans le prévu." : "Les visites sont bloquées et il ne compte plus dans le prévu. Les clients gardent leurs points.", enPause ? "Reprendre" : "Mettre en pause", !enPause))) return;
+      try { await db.doc("fidProgrammes/" + p.id).update({ actif: enPause, maj: FV.serverTimestamp() }); K.journal(enPause ? "reactivation" : "pause", enPause ? "Commerce repris (Mon argent)" : "Commerce mis en pause (Mon argent)", p); f.remove(); toast(enPause ? "Commerce repris" : "Commerce en pause"); apres(); } catch (e) { erreur(e); }
+    };
+    $("#ac-sup", f).onclick = async () => {
+      if (!(await confirmer(`Supprimer ${p.nom} ?`, "Il est archivé : mis en pause et retiré de la liste. Les cartes des clients et l’historique des paiements sont gardés. Restauration possible dans « Archivés ».", "Supprimer (archiver)", true))) return;
+      try { await db.doc("fidProgrammes/" + p.id).update({ arch: true, actif: false, archiveLe: FV.serverTimestamp(), maj: FV.serverTimestamp() }); K.journal("suppression", "Commerce supprimé (archivé) depuis Mon argent", p); f.remove(); toast("Commerce archivé"); rafraichir(); } catch (e) { erreur(e); }
+    };
+    $$("[data-px]", f).forEach(b => (b.onclick = () => { f.remove(); paiementAbo(paies.find(x => x.id === b.dataset.px), p, apres); }));
+    $("#ac-pa", f).onclick = () => { f.remove(); ajouterPaiement(p, false, apres); };
+    $("#ac-in", f).onclick = () => { f.remove(); ajouterPaiement(p, true, apres); };
+  }
+  // Modifier : prix par boutique × nombre de boutiques (+ prix de l'option e-mails) = prix de l'abonnement (le même champ que les échéances)
+  function modifierArgent(p) {
+    const k = p.kiffy || {}, pack = !p.kiffy || k.formule === "pack", per = K.PERIODES_KIFFY[k.periode] || K.PERIODES_KIFFY.mois, em = K.emailsActifs(p), t = tarifDe(p);
+    const debut = ms(k.cree) ? new Date(ms(k.cree)).toLocaleDateString("fr-CA", { timeZone: "Africa/Casablanca" }) : "", v = x => x != null ? x : "";
+    const f = feuille(`<h2>Modifier · ${esc(p.nom)}</h2>
+      <div class="grille2"><label class="champ">Prix par boutique (DH / ${per.court})<input id="am-pb" type="number" inputmode="decimal" min="0" step="0.01" value="${v(k.prixBoutique)}" placeholder="À compléter"></label>
+        <label class="champ">Nombre de boutiques<input id="am-nb" type="number" inputmode="numeric" min="1" step="1" value="${v(k.nbBoutiques)}" placeholder="À compléter"></label></div>
+      <label class="champ">Prix de l’option e-mails (DH / ${per.court})${em ? "" : ` <span class="muted">· option désactivée</span>`}<input id="am-pe" type="number" inputmode="decimal" min="0" step="0.01" value="${v(k.prixEmails)}" placeholder="${em ? "À compléter (0 si offerte)" : "—"}"></label>
+      <div class="kv" style="font-size:14px"><span>Abonnement</span><b id="am-tot"></b></div>
+      <div class="grille2"><label class="champ">Date de début<input id="am-deb" type="date" value="${esc(debut)}"></label><label class="champ">Prochaine échéance<input id="am-pro" type="date" value="${esc(k.prochaine || "")}"></label></div>
+      <label class="kv" style="font-size:13px"><span>Appliquer le nouveau prix aux échéances non payées</span><input type="checkbox" id="am-ap" checked style="width:22px;height:22px"></label>
+      <label class="champ">Motif (facultatif)<input id="am-m" maxlength="160"></label>
+      <p class="err" id="am-e"></p><button class="btn-noir moyen" id="am-ok">Enregistrer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+    const lire = id => { const x = $(id, f).value.trim(); return x === "" ? null : arrondi(parseFloat(x)); };
+    const total = () => { const pb = lire("#am-pb"), nb = lire("#am-nb"), pe = lire("#am-pe"); if (pb == null || nb == null) return null; if (em && pe == null) return undefined; return arrondi(pb * nb + (em ? pe : 0)); };
+    const aff = () => { const x = total(); $("#am-tot", f).innerHTML = x == null ? (t ? `${dh(t.prix)} / ${per.court} (inchangé)` : AC) : x === undefined ? `${AC} (prix de l’option e-mails)` : `${dh(x)} / ${per.court}`; };
+    ["#am-pb", "#am-nb", "#am-pe"].forEach(id => ($(id, f).oninput = aff)); aff();
+    $("#am-ok", f).onclick = async () => {
+      const pb = lire("#am-pb"), nb = lire("#am-nb"), pe = lire("#am-pe"), tot = total(), deb = $("#am-deb", f).value, pro = $("#am-pro", f).value, mo = $("#am-m", f).value.trim();
+      if ([pb, nb, pe].some(x => x != null && !(x >= 0))) { $("#am-e", f).textContent = "Montants invalides."; return; }
+      if (nb != null && !(Number.isInteger(nb) && nb >= 1)) { $("#am-e", f).textContent = "Nombre de boutiques : un entier (1 ou plus)."; return; }
+      if ((pb == null) !== (nb == null)) { $("#am-e", f).textContent = "Indiquez le prix par boutique ET le nombre de boutiques (ou aucun des deux)."; return; }
+      if (tot === undefined) { $("#am-e", f).textContent = "Indiquez le prix de l’option e-mails (0 si elle est offerte)."; return; }
+      const maj = { maj: FV.serverTimestamp() }, cle = pack ? "prix" : "mensuel";
+      if (pb != null) { maj["kiffy.prixBoutique"] = pb; maj["kiffy.nbBoutiques"] = nb; }
+      maj["kiffy.prixEmails"] = pe != null ? pe : FV.delete();
+      if (tot != null) maj["kiffy." + cle] = tot;
+      if (!p.kiffy && tot != null) Object.assign(maj, { "kiffy.formule": "pack", "kiffy.periode": "mois", "kiffy.debutAbo": deb ? K.moisCle(new Date(deb + "T12:00:00")) : K.moisCle() });
+      if (deb) maj["kiffy.cree"] = K.TS.fromDate(new Date(deb + "T12:00:00"));
+      maj["kiffy.prochaine"] = pro || FV.delete();
+      const avant = `abonnement ${t ? dh(t.prix) : "à compléter"} · boutique ${k.prixBoutique != null ? dh(k.prixBoutique) : "—"} × ${v(k.nbBoutiques) || "—"} · e-mails ${k.prixEmails != null ? dh(k.prixEmails) : "—"} · échéance ${k.prochaine || "auto"}`;
+      try {
+        await db.doc("fidProgrammes/" + p.id).update(maj);
+        let n = 0;
+        if (tot != null && $("#am-ap", f).checked && (!t || tot !== t.prix)) for (const x of K.paiements.filter(y => y.pid === p.id && !y.paye && !y.annule && y.mois !== "installation")) { await db.doc("kiffyPaiements/" + x.id).update({ montant: tot, maj: FV.serverTimestamp() }); n++; }
+        K.journal("abonnement", "Abonnement modifié (Mon argent)" + (n ? ` (${n} échéance(s) non payée(s) mises à jour)` : ""), p, { avant, apres: `abonnement ${tot != null ? dh(tot) : t ? dh(t.prix) : "à compléter"} · boutique ${pb != null ? dh(pb) : "—"} × ${nb != null ? nb : "—"} · e-mails ${pe != null ? dh(pe) : "—"} · échéance ${pro || "auto"}`, motif: mo });
+        f.remove(); toast("Enregistré"); await K.chargerAdmin(true).catch(erreur); stats(); argentCommerce(K.progs.find(x => x.id === p.id));
+      } catch (e) { erreur(e); }
+    };
+  }
+  // ajouter un paiement (échéance d'un mois) ou une installation : même collection que les échéances automatiques
+  function ajouterPaiement(p, installation, apres) {
+    let mode = "Espèces", paye = false;
+    const mois0 = K.moisCle(), moisIso = mois0.slice(0, 4) + "-" + mois0.slice(4);
+    const f = feuille(`<h2>${installation ? "Ajouter une installation" : "Ajouter un paiement"}</h2><p class="muted" style="margin:0;font-size:13.5px">${esc(p.nom)}</p>
+      ${installation ? "" : `<label class="champ">Mois<input id="ap-mo" type="month" value="${moisIso}"></label>`}
+      <label class="champ">Libellé<input id="ap-l" maxlength="60" value="${installation ? "Installation" : esc(nomMois(mois0))}"></label>
+      <label class="champ">Montant (DH)<input id="ap-m" type="number" inputmode="decimal" min="0" step="0.01" placeholder="À compléter"></label>
+      <div class="kv"><span>Déjà payé</span><button class="inter" id="ap-p" aria-label="Payé"></button></div>
+      <div id="ap-pz" hidden><div class="choix" id="ap-md">${MODES.map(m => `<button data-m="${m}" class="${m === mode ? "on" : ""}">${m}</button>`).join("")}</div></div>
+      <p class="err" id="ap-e"></p><button class="btn-noir moyen" id="ap-ok">Ajouter</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+    $("#ap-p", f).onclick = e => { paye = !paye; e.target.classList.toggle("on", paye); $("#ap-pz", f).hidden = !paye; };
+    $$("#ap-md [data-m]", f).forEach(b => (b.onclick = () => { mode = b.dataset.m; $$("#ap-md [data-m]", f).forEach(y => y.classList.toggle("on", y === b)); }));
+    if ($("#ap-mo", f)) $("#ap-mo", f).onchange = e => { const k = e.target.value.replace("-", ""); if (/^\d{6}$/.test(k)) $("#ap-l", f).value = nomMois(k); };
+    $("#ap-ok", f).onclick = async () => {
+      const m = $("#ap-m", f).value.trim(), mt = arrondi(parseFloat(m)), lib = $("#ap-l", f).value.trim();
+      if (m === "" || !(mt >= 0)) { $("#ap-e", f).textContent = "Indiquez le montant."; return; }
+      const mois = installation ? "installation" : String($("#ap-mo", f).value || "").replace("-", "");
+      if (!installation && !/^\d{6}$/.test(mois)) { $("#ap-e", f).textContent = "Choisissez le mois."; return; }
+      // l'id de l'échéance automatique s'il est libre (aucun doublon ensuite), sinon un id à part
+      let id = `${p.id}-${mois}`;
+      try { if ((await db.doc("kiffyPaiements/" + id).get()).exists) id = `${p.id}-${mois}-${Date.now().toString(36)}`; } catch (e) { erreur(e); return; }
+      const doc = { pid: p.id, mois, libelle: lib || (installation ? "Installation" : nomMois(mois)), montant: mt, paye, cree: FV.serverTimestamp(), manuel: true,
+        ...(paye ? { payeLe: FV.serverTimestamp(), mode, par: K.user.email } : {}) };
+      try { await db.doc("kiffyPaiements/" + id).set(doc); K.journal("abonnement", `${installation ? "Installation ajoutée" : "Paiement ajouté"} · ${doc.libelle} · ${dh(mt)}${paye ? " (payé)" : ""}`, p); f.remove(); toast("Ajouté"); apres && apres(); }
+      catch (e) { erreur(e); }
+    };
+  }
+
   /* ================= STATISTIQUES ================= */
   async function stats() {
     await charger();
@@ -35,6 +205,7 @@ window.KiffyAdminModule = function (K) {
     const tuile = (n, l, c) => `<div class="stat${c ? " " + c : ""}"><b>${n}</b><span>${esc(l)}</span></div>`;
     ecran(`<div class="titre-page"><h1>Statistiques</h1><p>${esc(nomMois(k))} · tous les commerces</p></div>
       <div class="page" style="gap:12px">
+        ${blocArgent()}
         <div class="stat-grille">${tuile(actifs, "Commerces actifs")}${tuile(C.length, "Cartes créées")}${tuile(visJour, "Visites aujourd’hui", "vert")}${tuile(visMois, "Visites ce mois")}${tuile("+" + creesMois, "Nouvelles cartes ce mois")}${tuile(P.length, "Commerces au total")}</div>
         <a class="carte" href="#/admin/abonnements" style="text-decoration:none;display:flex;flex-direction:column;gap:8px"><div style="display:flex;justify-content:space-between;align-items:center"><h3>Abonnements</h3>${S.chev()}</div>
           <div class="kv"><span class="muted">En essai</span><b>${essais}</b></div><div class="kv"><span class="muted">Impayés</span><b class="${imp ? "danger" : ""}">${imp} · ${dh(du)}</b></div></a>
@@ -42,41 +213,100 @@ window.KiffyAdminModule = function (K) {
           ${top.length ? top.map(([pid, n], i) => `<a class="barre-stat" href="#/admin/c/${esc(pid)}"><span class="r">${i + 1}</span><span style="flex:1;min-width:0"><b>${esc(nomP(pid))}</b><i style="width:${Math.max(6, Math.round(n / max * 100))}%"></i></span><b>${n}</b></a>`).join("") : `<div class="vide">Pas encore de visite ce mois.</div>`}</div>
         ${ligneOpt("#/admin/journal", "history", "Journal d’activité", "")}
       </div>`, "stats");
+    brancherArgent();
   }
 
-  /* ================= ✉️ E-MAILS PROMO : limite par jour (tous les commerces), compteur du jour, derniers envois ================= */
+  /* ================= ✉️ E-MAILS PROMO : limite totale (jour ou mois), limite de chaque commerce ou groupe, option par commerce ================= */
+  const jourMaroc = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).replace(/-/g, "");
   async function emailsPromo() {
     ecran(`${haut("E-mails promo", "#/admin/plus")}<div class="page"><div class="carte"><div class="vide">Chargement…</div></div></div>`, "plus");
-    let reg = {}, jr = {}, envois = [];
+    let cfg = {}, jr = {}, envois = [], suites = [];
     try {
-      const [r, j, js] = await Promise.all([db.doc("kiffyAdmin/emails").get(), db.doc("kiffyAdmin/emailsJour").get(), db.collection("kiffyJournal").where("action", "==", "email").limit(80).get()]);
-      reg = r.exists ? r.data() : {}; jr = j.exists ? j.data() : {}; envois = js.docs.map(d => d.data()).sort((a, b) => ms(b.t) - ms(a.t)).slice(0, 20);
+      await K.chargerAdmin(true);
+      const [r, j, js, ss] = await Promise.all([db.doc("kiffyAdmin/emails").get({ source: "server" }), db.doc("kiffyAdmin/emailsJour").get({ source: "server" }),
+        db.collection("kiffyJournal").where("action", "==", "email").limit(80).get(), db.collection("kiffyEnvois").where("statut", "in", ["suite", "pause"]).get().catch(() => ({ docs: [] }))]);
+      cfg = r.exists ? r.data() : {}; jr = j.exists ? j.data() : {}; envois = js.docs.map(d => d.data()).sort((a, b) => ms(b.t) - ms(a.t)).slice(0, 20);
+      suites = ss.docs.map(d => ({ id: d.id, ...d.data() }));
     } catch (e) { erreur(e); }
-    const lim = Number.isFinite(parseInt(reg.limiteJour, 10)) ? parseInt(reg.limiteJour, 10) : 300;
-    const jourMa = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).replace(/-/g, "");
-    const util = jr.jour === jourMa ? jr.envoyes || 0 : 0, pct = lim ? Math.min(100, Math.round(util / lim * 100)) : 100;
+    const R = K.reglagesEmails(cfg), parMois = R.periode === "mois", jm = jourMaroc(), mm = jm.slice(0, 6);
+    const util = parMois ? (jr.mois === mm ? jr.envoyesMois || 0 : 0) : (jr.jour === jm ? jr.envoyes || 0 : 0);
+    const par = parMois ? (jr.mois === mm ? jr.parMois || {} : {}) : (jr.jour === jm ? jr.par || {} : {});
+    const parJour = jr.jour === jm ? jr.par || {} : {};
+    const pct = R.limite ? Math.min(100, Math.round(util / R.limite * 100)) : 100, alerte = R.limite > 0 && util >= 0.8 * R.limite;
+    // tous les commerces (un groupe = une ligne : Rabat et Kénitra partagent la même limite)
+    const lignes = {}; K.progs.forEach(p => { const k = K.cleLimite(p); if (!lignes[k]) lignes[k] = { cle: k, nom: k.startsWith("g:") ? (p.groupe.nom || p.groupe.id) : p.nom, ps: [] }; lignes[k].ps.push(p); });
+    const L = Object.values(lignes).map(x => ({ ...x, on: x.ps.filter(K.emailsActifs).length })).sort((a, b) => (b.on > 0) - (a.on > 0) || String(a.nom).localeCompare(String(b.nom)));
+    const actives = L.filter(x => x.on), reparti = actives.reduce((s, x) => s + K.limiteDe(R, x.cle), 0), aRepartir = R.limite - reparti;
+    const per = parMois ? "mois" : "jour", quandT = parMois ? "ce mois-ci" : "aujourd’hui";
     ecran(`${haut("E-mails promo", "#/admin/plus")}<div class="page" style="gap:12px">
       <div class="carte" style="display:flex;flex-direction:column;gap:10px">
-        <div style="display:flex;justify-content:space-between;align-items:baseline"><h3>Aujourd’hui</h3><span class="muted" style="font-size:13px">tous les commerces</span></div>
-        <div style="font-size:32px;font-weight:800;letter-spacing:-.02em">${util} <span class="muted" style="font-size:17px;font-weight:600">/ ${lim} e-mails</span></div>
-        <div class="jauge-mail"><i style="width:${pct}%;${pct >= 90 ? "background:#E5484D" : ""}"></i></div>
-        <div class="kv"><span>Limite par jour</span><button class="lien" id="em-lim">${lim} · Modifier</button></div>
-        <small class="muted" style="font-size:12.5px">Au-delà, l’envoi est bloqué avant de partir, avec un message clair pour le gérant. Plan gratuit Brevo : 300 e-mails par jour, tests compris.</small>
+        <div><h3>${parMois ? "Ce mois-ci" : "Aujourd’hui"}</h3><span class="muted" style="font-size:13px">Tous les commerces · un seul compte Brevo</span></div>
+        <div style="font-size:32px;font-weight:800;letter-spacing:-.02em" id="em-util">${util} <span class="muted" style="font-size:17px;font-weight:600">/ ${R.limite} e-mails</span></div>
+        <div class="jauge-mail"><i style="width:${pct}%;${alerte ? "background:#E5484D" : ""}"></i></div>
+        ${alerte ? `<div class="pause" id="em-alerte">${ic("alert-triangle", 16)} Déjà ${pct} % de la limite totale utilisés ${quandT}.</div>` : ""}
+        <div class="kv"><span>Limite totale</span><button class="lien" id="em-lim">${R.limite} par ${per} · Modifier</button></div>
+        <div class="kv"><span>Répartie entre les commerces</span><b id="em-rep">${reparti} · ${aRepartir >= 0 ? `reste ${aRepartir}` : `dépasse de ${-aRepartir}`}</b></div>
+        <small class="muted" style="font-size:12.5px">Plan gratuit Brevo : 300 e-mails par jour, tests compris. Brevo Starter : choisissez « par mois ».</small>
       </div>
+      <div class="titre-sect">Commerces</div>
+      <div class="carte liste" id="em-tab">${L.map(x => {
+        const lim = x.on ? K.limiteDe(R, x.cle) : null, env = par[x.cle] || 0, envJ = parJour[x.cle] || 0;
+        return `<button class="ligne" data-ent="${esc(x.cle)}"><span class="txt"><b>${esc(x.nom)}</b><span>${x.ps.length > 1 ? `${x.ps.length} villes · ` : ""}${x.on ? (x.ps.length > 1 ? `option activée (${x.on}/${x.ps.length})` : "option activée") : "option désactivée"}</span></span>
+          <span style="text-align:right;font-size:13px;white-space:nowrap">${x.on ? `<b>${envJ}</b> aujourd’hui${parMois ? ` · ${env} ce mois` : ""}<br><span class="muted">limite ${lim} / ${per}</span>` : `<span class="muted">—</span>`}</span></button>`;
+      }).join("") || `<div class="vide">Aucun commerce.</div>`}</div>
+      ${suites.length ? `<div class="titre-sect">Envois répartis</div><div class="carte liste">${suites.map(x => `<div class="ligne"><span class="txt"><b>${esc(x.commerce || x.pid)} · « ${esc(x.objet)} »</b><span>${x.envoyes || 0} envoyé(s) · ${(x.reste || []).length} en attente · ${x.statut === "pause" ? `<b class="danger">en pause</b> (${esc(x.raison || "")})` : "suite à 10 h"}</span></span><button class="lien danger" data-stop="${esc(x.id)}" data-pid="${esc(x.pid)}">Arrêter</button></div>`).join("")}</div>` : ""}
       <div class="carte liste"><div class="sect">DERNIERS ENVOIS</div>
         ${envois.length ? envois.map(x => `<div class="ligne"><span class="txt"><b>${esc(x.commerce || x.pid)}</b><span>${esc(x.detail || "")}</span></span><span class="muted" style="font-size:12px;white-space:nowrap">${esc(quand(ms(x.t)))}</span></div>`).join("") : `<div class="vide" style="padding:10px 0">Aucun envoi pour le moment.</div>`}
       </div></div>`, "plus");
+    // limite totale : par jour ou par mois ; jamais sous la somme des limites des commerces
     $("#em-lim").onclick = () => {
-      const f = feuille(`<h2>Limite d’e-mails par jour</h2>
-        <label class="champ">Pour tous les commerces ensemble<input id="el-n" type="number" inputmode="numeric" min="0" max="100000" value="${lim}"></label>
-        <div class="muted" style="font-size:12.5px">0 = aucun e-mail. Plan gratuit Brevo : 300 par jour au maximum.</div>
+      let pr = R.periode;
+      const f = feuille(`<h2>Limite totale d’e-mails</h2>
+        <div class="seg" id="el-p"><button data-p="jour">Par jour</button><button data-p="mois">Par mois</button></div>
+        <label class="champ">Pour tous les commerces ensemble<input id="el-n" type="number" inputmode="numeric" min="0" max="1000000" value="${R.limite}"></label>
+        <div class="muted" style="font-size:12.5px" id="el-a"></div><p class="err" id="el-e"></p>
         <button class="btn-noir moyen" id="el-ok">Enregistrer</button><button class="btn-clair" data-fermer style="padding:12px">Annuler</button>`);
+      const maj = () => { $$("#el-p [data-p]", f).forEach(b => b.classList.toggle("on", b.dataset.p === pr)); $("#el-a", f).textContent = `Limites des commerces : ${reparti} au total (elles comptent par ${pr === "mois" ? "mois" : "jour"}). 0 = aucun e-mail.`; };
+      $$("#el-p [data-p]", f).forEach(b => (b.onclick = () => { pr = b.dataset.p; maj(); })); maj();
       $("#el-ok", f).onclick = async () => {
         const n = parseInt($("#el-n", f).value, 10);
-        if (!Number.isFinite(n) || n < 0 || n > 100000) { toast("Un nombre entre 0 et 100 000."); return; }
-        try { await db.doc("kiffyAdmin/emails").set({ limiteJour: n, maj: FV.serverTimestamp() }, { merge: true }); K.journal("reglages", `Limite d’e-mails promo par jour : ${lim} → ${n}`); f.remove(); toast("Limite enregistrée"); emailsPromo(); } catch (e) { erreur(e); }
+        if (!Number.isFinite(n) || n < 0 || n > 1000000) { $("#el-e", f).textContent = "Un nombre entre 0 et 1 000 000."; return; }
+        if (n < reparti) { $("#el-e", f).textContent = `Trop bas : les commerces ont déjà ${reparti} e-mails à eux. Il manque ${reparti - n}. Baissez d’abord leurs limites.`; return; }
+        try {
+          await db.doc("kiffyAdmin/emails").set({ periode: pr, limite: n, ...(pr === "jour" ? { limiteJour: n } : {}), maj: FV.serverTimestamp() }, { merge: true });
+          K.journal("reglages", `Limite totale d’e-mails : ${R.limite} par ${per} → ${n} par ${pr}`); f.remove(); toast("Limite enregistrée"); emailsPromo();
+        } catch (e) { erreur(e); }
       };
     };
+    // un commerce (ou un groupe) : option de chaque ville + limite propre
+    $$("[data-ent]").forEach(b => (b.onclick = () => {
+      const x = L.find(y => y.cle === b.dataset.ent), lim = K.limiteDe(R, x.cle), autres = reparti - (x.on ? lim : 0), max = Math.max(0, R.limite - autres);
+      const f = feuille(`<h2>${esc(x.nom)}</h2>
+        <div class="carte liste">${x.ps.map(p => `<div class="ligne"><span class="txt"><b>${esc(p.nom)}</b><span>${K.emailsActifs(p) ? "option activée" : "option désactivée"}</span></span><button class="inter${K.emailsActifs(p) ? " on" : ""}" data-opt="${esc(p.id)}" aria-label="Option e-mails"></button></div>`).join("")}</div>
+        ${x.on ? `<label class="champ">Limite ${x.ps.length > 1 ? "du groupe (toutes les villes ensemble)" : "du commerce"} par ${per}<input id="ec-n" type="number" inputmode="numeric" min="0" value="${lim}"></label>
+        <div class="muted" style="font-size:12.5px">Il reste <b>${max}</b> e-mails par ${per} pour ce ${x.ps.length > 1 ? "groupe" : "commerce"} (limite totale ${R.limite}, autres commerces ${autres}).</div>
+        <p class="err" id="ec-e"></p><button class="btn-noir moyen" id="ec-ok">Enregistrer la limite</button>` : `<div class="muted" style="font-size:12.5px">Activez l’option pour lui donner une limite (${K.LIMITE_COMMERCE} par ${per} proposés, dans ce qui reste).</div><p class="err" id="ec-e"></p>`}
+        <button class="btn-clair" data-fermer style="padding:12px">Fermer</button>`);
+      $$("[data-opt]", f).forEach(t => (t.onclick = async () => {
+        const p = x.ps.find(y => y.id === t.dataset.opt), on = K.emailsActifs(p);
+        if (on && !(await confirmer("Désactiver les e-mails ?", `${p.nom} ne verra plus la partie e-mails. Ses envois répartis passent en pause.`, "Désactiver", true))) return;
+        t.disabled = true;
+        try { const l = await K.basculerEmails(p, !on); f.remove(); toast(on ? "Option désactivée" : `Option activée${l ? ` · limite ${l.lim} par ${l.periode}${l.ajuste ? " (ce qui reste)" : ""}` : ""}`, true); emailsPromo(); }
+        catch (e) { $("#ec-e", f).textContent = e.message; t.disabled = false; }
+      }));
+      if ($("#ec-ok", f)) $("#ec-ok", f).onclick = async () => {
+        const n = parseInt($("#ec-n", f).value, 10);
+        if (!Number.isFinite(n) || n < 0) { $("#ec-e", f).textContent = "Un nombre positif."; return; }
+        if (n > max) { $("#ec-e", f).textContent = `Trop haut : il reste ${max} e-mails par ${per} (limite totale ${R.limite}). Rien n’est enregistré.`; return; }
+        try { await db.doc("kiffyAdmin/emails").set({ limites: { [x.cle]: n }, maj: FV.serverTimestamp() }, { merge: true }); K.journal("emails", `Limite d’e-mails de ${x.nom} : ${lim} → ${n} par ${per}`, x.ps[0]); f.remove(); toast("Limite enregistrée"); emailsPromo(); }
+        catch (e) { erreur(e); }
+      };
+    }));
+    $$("[data-stop]").forEach(b => (b.onclick = async () => {
+      if (!(await confirmer("Arrêter cet envoi ?", "Les e-mails pas encore partis sont annulés. Ceux déjà envoyés restent envoyés.", "Arrêter l’envoi", true))) return;
+      b.disabled = true;
+      try { const a = await appel("kiffyEmailArreter", { pid: b.dataset.pid, envoiId: b.dataset.stop }); toast(`Envoi arrêté : ${a.annules} e-mail(s) annulé(s)`, true); emailsPromo(); } catch (e) { erreur(e); b.disabled = false; }
+    }));
   }
 
   /* ================= PLUS ================= */
