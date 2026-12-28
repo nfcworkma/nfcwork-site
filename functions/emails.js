@@ -3,7 +3,11 @@
    Seul le serveur envoie. Le gérant n'écrit qu'à SES clients qui ont coché « J'accepte de recevoir les offres… »,
    pas désinscrits, pas bloqués (adresse invalide, plainte), une seule fois par adresse.
    Confirmation par le code du gérant, vérifié ICI (le code d'un employé est refusé, même en contournant l'app).
-   Limite d'e-mails par jour pour tous les commerces (kiffyAdmin/emails.limiteJour, 300 par défaut) : réservée AVANT l'envoi.
+   🔐 Option e-mails PAR COMMERCE (fidProgrammes.kiffy.emails, admin NFC WORK seulement) : désactivée par défaut, sauf Jeff de Bruges
+   Rabat et Kénitra. Vérifiée ICI pour préparer, tester, envoyer et continuer un envoi réparti (option coupée → la suite passe « en pause »).
+   Limites (kiffyAdmin/emails) : limite TOTALE par jour ou par mois (periode, limite ; 300 par jour par défaut) + limite propre à chaque
+   commerce ou groupe (limites["g:<groupe>" | "p:<commerce>"] ; 100 par défaut, Jeff de Bruges 300 pour Rabat + Kénitra ensemble).
+   Compteurs (kiffyAdmin/emailsJour) : jour/envoyes/par + mois/envoyesMois/parMois. Réservés AVANT l'envoi, rendus si l'e-mail ne part pas.
    Un même envoi (envoiId) ne part qu'une fois : deux clics = un seul envoi.
    Clé API : secret BREVO_API_KEY (jamais dans le code, les réponses ni les journaux).
    Collections serveur seulement (fermées par les règles) : kiffyEnvois, kiffyEmailsBloques, kiffyDesinscrits, kiffyEmailMedia, kiffyServeur.
@@ -21,7 +25,7 @@ module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer,
   const BREVO_API_KEY = defineSecret("BREVO_API_KEY");
   const BREVO_URL = defineString("BREVO_URL", { default: "https://api.brevo.com/v3" });
   const EMAIL_SITE = defineString("EMAIL_SITE", { default: "https://nfcwork.ma" });
-  const DOMAINE = "nfcwork.ma", LIMITE_DEFAUT = 300, TESTS_JOUR = 20;
+  const DOMAINE = "nfcwork.ma", LIMITE_DEFAUT = 300, TESTS_JOUR = 20, LIMITE_COMMERCE = 100;
   const EMU = process.env.FUNCTIONS_EMULATOR === "true";
   const fonctions = () => EMU ? `http://127.0.0.1:5001/${process.env.GCLOUD_PROJECT}/${REGION}` : `https://${REGION}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net`;
   const QUOTA = db.doc("kiffyAdmin/emailsJour"), REGLAGE = db.doc("kiffyAdmin/emails");
@@ -40,11 +44,44 @@ module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer,
   // texte noir ou blanc sur la couleur du commerce : celui qui contraste le mieux (calcul WCAG)
   const estClair = hex => { const n = parseInt(hex.slice(1), 16), L = [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => (v /= 255) <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0); return (L + 0.05) / 0.05 > 1.05 / (L + 0.05); };
   const reponseDe = p => { const r = normMail(p.emailReponse); return MAIL_OK.test(r) ? r : normMail(p.ownerEmail); };
-  const limiteDe = s => { const n = parseInt(s && s.exists ? s.data().limiteJour : NaN, 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, 100000) : LIMITE_DEFAUT; };
-  const etatQuota = async () => {
-    const [q, l] = await db.getAll(QUOTA, REGLAGE), j = jourMaroc(), utilises = q.exists && q.data().jour === j ? q.data().envoyes || 0 : 0, limite = limiteDe(l);
-    return { limite, utilises, restant: Math.max(0, limite - utilises) };
+  /* ---------- 🔐 option e-mails du commerce (seul l'admin NFC WORK la change : fiche admin, règles Firestore) ---------- */
+  const EMAILS_INITIAL = new Set(["jeef-de-bruges-rabat", "jeff-de-bruges-kenitra"]);   // activée à la mise en place ; toutes les autres : désactivée
+  const emailsActifs = (pid, p) => { const v = p && p.kiffy && p.kiffy.emails; return typeof v === "boolean" ? v : EMAILS_INITIAL.has(pid); };
+  const MSG_OPTION = "Les e-mails promo ne sont pas activés pour ce commerce. Contactez NFC WORK.";
+  const verifierOption = (pid, p) => { if (!emailsActifs(pid, p)) throw new HttpsError("failed-precondition", MSG_OPTION); };
+
+  /* ---------- 📊 limites : totale (par jour ou par mois) + propre à chaque commerce ou groupe ---------- */
+  const LIMITES_INITIALES = { "g:jeff-de-bruges": 300 };   // Jeff de Bruges : 300 pour Rabat ET Kénitra ensemble
+  const entier = v => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, 1000000) : null; };
+  const reglagesDe = s => {
+    const d = s && s.exists ? s.data() : {}, lim = entier(d.limite != null ? d.limite : d.limiteJour);
+    return { periode: d.periode === "mois" ? "mois" : "jour", limite: lim == null ? LIMITE_DEFAUT : lim, limites: d.limites && typeof d.limites === "object" ? d.limites : {} };
   };
+  const limiteCommerce = (R, cle) => { const n = entier(R.limites[cle]); return n != null ? n : (LIMITES_INITIALES[cle] != null ? LIMITES_INITIALES[cle] : LIMITE_COMMERCE); };
+  const moisMaroc = () => jourMaroc().slice(0, 6);
+  // compteurs du jour et du mois (un ancien document sans mois repart de 0 pour le mois)
+  const compteursDe = qs => {
+    const q = qs && qs.exists ? qs.data() : {}, j = jourMaroc(), m = j.slice(0, 6), mj = q.jour === j, mm = q.mois === m;
+    return { j, m, jour: mj ? q.envoyes || 0 : 0, par: mj && q.par ? { ...q.par } : {}, mois: mm ? q.envoyesMois || 0 : 0, parMois: mm && q.parMois ? { ...q.parMois } : {} };
+  };
+  const etatDe = (C, R, cle) => {
+    const mois = R.periode === "mois", utilises = mois ? C.mois : C.jour, utilC = (mois ? C.parMois : C.par)[cle] || 0, limC = limiteCommerce(R, cle);
+    const restantTotal = Math.max(0, R.limite - utilises), restantCommerce = Math.max(0, limC - utilC);
+    return { periode: R.periode, limite: R.limite, utilises, restantTotal, limiteCommerce: limC, utilisesCommerce: utilC, restant: Math.min(restantTotal, restantCommerce) };
+  };
+  // réserve n e-mails (dans une transaction) : compteurs du jour ET du mois, total ET commerce
+  const reserver = (t, C, cle, n) => t.set(QUOTA, { jour: C.j, envoyes: C.jour + n, par: { ...C.par, [cle]: (C.par[cle] || 0) + n },
+    mois: C.m, envoyesMois: C.mois + n, parMois: { ...C.parMois, [cle]: (C.parMois[cle] || 0) + n }, maj: Timestamp.now() });
+  // rend n e-mails réservés mais pas partis (échecs, ignorés) : seulement si on est toujours le même jour / le même mois
+  const rendreQuota = (C, cle, n) => n > 0 ? db.runTransaction(async t => {
+    const qs = await t.get(QUOTA); if (!qs.exists) return;
+    const q = qs.data(), maj = {}, moins = (v, k) => Math.max(0, (v || 0) - k);
+    if (q.jour === C.j) { maj.envoyes = moins(q.envoyes, n); maj.par = { ...(q.par || {}), [cle]: moins((q.par || {})[cle], n) }; }
+    if (q.mois === C.m) { maj.envoyesMois = moins(q.envoyesMois, n); maj.parMois = { ...(q.parMois || {}), [cle]: moins((q.parMois || {})[cle], n) }; }
+    if (Object.keys(maj).length) t.update(QUOTA, maj);
+  }).catch(() => {}) : null;
+  const etatQuota = async cle => { const [q, l] = await db.getAll(QUOTA, REGLAGE); return etatDe(compteursDe(q), reglagesDe(l), cle); };
+  const quandSuite = e => e.periode === "mois" ? "le 1er du mois prochain à 10 h" : "demain à 10 h";
 
   // logo du commerce servi par le serveur (Gmail bloque les images « data: » enregistrées dans la fiche)
   const logoBrut = p => { for (const v of [p.logoPng, p.logoData]) { const m = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(String(v || "")); if (m) return { type: m[1], data: Buffer.from(m[2], "base64") }; } return null; };
@@ -172,9 +209,13 @@ module.exports = ({ db, FieldValue, Timestamp, kiffyCommerce, journal, nettoyer,
     return { boutiques, sansBoutique: L.length - boutiques.reduce((s, b) => s + b.n, 0) };
   };
   // répartition : ce qui part aujourd'hui (ce qui reste de la limite du jour), puis la limite entière chaque jour suivant à 10 h
-  const plan = (n, restant, limite) => {
-    const auj = Math.min(n, restant), reste = n - auj;
-    return { aujourdhui: auj, reste, joursEnPlus: reste ? (limite > 0 ? Math.ceil(reste / limite) : null) : 0 };
+  // (par mois : ce qui dépasse le mois part le mois suivant)
+  const plan = (n, e) => {
+    const auj = Math.min(n, e.restant), reste = n - auj;
+    if (!reste) return { aujourdhui: auj, reste, joursEnPlus: 0 };
+    if (e.periode === "mois") return { aujourdhui: auj, reste, joursEnPlus: null, moisProchain: true };
+    const parJour = Math.min(e.limite, e.limiteCommerce);
+    return { aujourdhui: auj, reste, joursEnPlus: parJour > 0 ? Math.ceil(reste / parJour) : null };
   };
 
   /* ---------- lien de désinscription signé, propre au commerce ---------- */
@@ -248,7 +289,8 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     return `${fonctions()}/kiffyEmailImage?i=${id}`;
   }
 
-  function verifierCommerce(p) {
+  function verifierCommerce(p, pid) {
+    if (pid) verifierOption(pid, p);
     if (p.arch || p.actif === false) throw new HttpsError("failed-precondition", "Ce commerce est en pause.");
     if (p.kiffy && p.kiffy.promo === false) throw new HttpsError("failed-precondition", "Les messages promo ne sont pas activés pour ce commerce. Contactez NFC WORK.");
   }
@@ -302,46 +344,47 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     if (!refus && L.length > 1) await Promise.all(Array.from({ length: Math.min(8, L.length - 1) }, travail));
     return { ok, ko, refus, tentes: i };
   }
-  const rendreQuota = (j, n) => n > 0 ? db.runTransaction(async t => { const qs = await t.get(QUOTA); if (qs.exists && qs.data().jour === j) t.update(QUOTA, { envoyes: Math.max(0, (qs.data().envoyes || 0) - n) }); }).catch(() => {}) : null;
 
   const secrets = [BREVO_API_KEY], opts = { region: REGION, invoker: "public" };
 
   /* ===== 1) avant l'envoi : nombre exact de destinataires, limite du jour, aperçu ===== */
   const kiffyEmailPreparer = onCall({ ...opts, secrets, maxInstances: 5, timeoutSeconds: 60 }, async req => {
     const d = req.data || {}, { ref, p } = await kiffyCommerce(req.auth, d.pid), pid = ref.id;
+    verifierOption(pid, p);   // 🔐 option coupée : le serveur refuse (l'app ne montre plus les e-mails)
     await syncBloques().catch(e => console.log("brevo sync", e.message));
-    const mag = boutiqueDemandee(p, d.mag), tous = await destinataires(pid, p), q = await etatQuota(), couleur = couleurDe(p);
+    const mag = boutiqueDemandee(p, d.mag), tous = await destinataires(pid, p), q = await etatQuota(cleExp(pid, p)), couleur = couleurDe(p);
     const L = mag ? tous.filter(x => x.mag === mag) : tous;
     const { html } = modeleEmail({ nom: nomExp(p), couleur, logo: logoUrl(pid, p), objet: propre(d.objet, 90).replace(/\n/g, " ") || "Objet de l’e-mail",
       message: propre(d.message, 2000) || "Votre message apparaîtra ici.", image: d.avecImage ? "__IMAGE__" : "", prenom: "Prénom", carte: "#", desinscription: "#" });
-    let bloque = "", exp = null; try { verifierCommerce(p); exp = await expediteurDe(pid, p, ref); } catch (e) { bloque = e.message; }
+    let bloque = "", exp = null; try { verifierCommerce(p, pid); exp = await expediteurDe(pid, p, ref); } catch (e) { bloque = e.message; }
     // 🏬 boutiques + envois répartis encore en cours (l'app les affiche, avec « Arrêter »)
     const bq = avecBoutiques(p) ? { mag, total: tous.length, ...parBoutique(p, tous) } : {};
-    const suites = (await db.collection("kiffyEnvois").where("pid", "==", pid).where("statut", "==", "suite").get()).docs
-      .map(x => ({ id: x.id, objet: x.data().objet, magNom: x.data().magNom || "", envoyes: x.data().envoyes || 0, reste: (x.data().reste || []).length, cree: x.data().cree ? x.data().cree.toMillis() : 0 }))
+    const suites = (await db.collection("kiffyEnvois").where("pid", "==", pid).where("statut", "in", ["suite", "pause"]).get()).docs
+      .map(x => ({ id: x.id, objet: x.data().objet, magNom: x.data().magNom || "", statut: x.data().statut, envoyes: x.data().envoyes || 0, reste: (x.data().reste || []).length, cree: x.data().cree ? x.data().cree.toMillis() : 0 }))
       .sort((a, b) => a.cree - b.cree);
-    return { destinataires: L.length, ...q, plan: plan(L.length, q.restant, q.limite), ...bq, suites, expediteur: exp, reponse: reponseDe(p), test: mailDe(req.auth), html, bloque };
+    return { destinataires: L.length, ...q, plan: plan(L.length, q), quand: quandSuite(q), ...bq, suites, expediteur: exp, reponse: reponseDe(p), test: mailDe(req.auth), html, bloque };
   });
 
   /* ===== 2) « M'envoyer un test » : à l'adresse du compte connecté seulement ===== */
   const kiffyEmailTest = onCall({ ...opts, secrets, maxInstances: 5, timeoutSeconds: 60 }, async req => {
     const d = req.data || {}, { ref, p } = await kiffyCommerce(req.auth, d.pid), pid = ref.id;
-    verifierCommerce(p);
-    const { objet, message } = contenu(d), a = mailDe(req.auth), exp = await expediteurDe(pid, p, ref);
+    verifierCommerce(p, pid);
+    const { objet, message } = contenu(d), a = mailDe(req.auth), exp = await expediteurDe(pid, p, ref), cle = cleExp(pid, p);
     if (!MAIL_OK.test(a)) throw new HttpsError("failed-precondition", "Adresse du compte invalide.");
     const tref = db.doc(`kiffyServeur/tests-${pid}`), j = jourMaroc();
-    await db.runTransaction(async t => {
+    const C = await db.runTransaction(async t => {
       const [ts, qs, ls] = await t.getAll(tref, QUOTA, REGLAGE), nt = ts.exists && ts.data().jour === j ? ts.data().n || 0 : 0;
       if (nt >= TESTS_JOUR) throw new HttpsError("resource-exhausted", `Maximum ${TESTS_JOUR} tests par jour.`);
-      const deja = qs.exists && qs.data().jour === j ? qs.data().envoyes || 0 : 0;
-      if (deja + 1 > limiteDe(ls)) throw new HttpsError("resource-exhausted", "Limite d’e-mails du jour atteinte pour tous les commerces. Réessayez demain.");
-      t.set(tref, { jour: j, n: nt + 1 }); t.set(QUOTA, { jour: j, envoyes: deja + 1, maj: Timestamp.now() });
+      const C0 = compteursDe(qs), e = etatDe(C0, reglagesDe(ls), cle);
+      if (e.restant < 1) throw new HttpsError("resource-exhausted", e.restantTotal < 1 ? `Limite d’e-mails ${e.periode === "mois" ? "du mois" : "du jour"} atteinte pour tous les commerces.` : `Limite d’e-mails de ce commerce atteinte ${e.periode === "mois" ? "ce mois-ci" : "aujourd’hui"}.`);
+      t.set(tref, { jour: j, n: nt + 1 }); reserver(t, C0, cle, 1);
+      return C0;
     });
     const image = await enregistrerImage(d.image), lien = await lienDesinscription(pid, "test");
     const { html, texte } = modeleEmail({ nom: exp.nom, couleur: couleurDe(p), logo: logoUrl(pid, p), objet, message, image, prenom: "Prénom", carte: `${EMAIL_SITE.value()}/f/?p=${encodeURIComponent(pid)}`, desinscription: lien.page });
     const r = await brevo("/smtp/email", { method: "POST", body: corpsBrevo({ p, exp, a, objet: "[Test] " + objet, html, texte, unClic: lien.unClic, tags: [pid, "test"] }) });
     if (!r.ok) {
-      await QUOTA.update({ envoyes: FieldValue.increment(-1) }).catch(() => {});
+      await rendreQuota(C, cle, 1);
       console.log("brevo test : statut", r.status, r.data && r.data.code, exp.email);
       if (expRefuse(r)) throw new HttpsError("failed-precondition", msgExpRefuse(exp).replace("Rien n’a été envoyé.", "Le test n’est pas parti."));
       throw new HttpsError("unavailable", r.status === 401 ? "Le service d’e-mail n’est pas encore branché (clé API)." : "Le test n’est pas parti. Réessayez.");
@@ -352,8 +395,8 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
   /* ===== 3) l'envoi : code du gérant, une seule fois, limite réservée avant ===== */
   const kiffyEmailEnvoyer = onCall({ ...opts, secrets, maxInstances: 3, timeoutSeconds: 300, memory: "512MiB" }, async req => {
     const d = req.data || {}, { ref, p, estAdmin } = await kiffyCommerce(req.auth, d.pid), pid = ref.id;
-    verifierCommerce(p);
-    const envoiId = String(d.envoiId || "");
+    verifierCommerce(p, pid);
+    const envoiId = String(d.envoiId || ""), cle = cleExp(pid, p);
     if (!/^[A-Za-z0-9_-]{16,40}$/.test(envoiId)) throw new HttpsError("invalid-argument", "Envoi invalide.");
     const eref = db.doc("kiffyEnvois/" + envoiId), deja = await eref.get();
     if (deja.exists) { const x = deja.data(); if (x.pid !== pid) throw new HttpsError("permission-denied", "Envoi invalide."); return { deja: true, statut: x.statut, prevus: x.prevus || 0, envoyes: x.envoyes || 0, echecs: x.echecs || 0 }; }
@@ -367,18 +410,18 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     const L = mag ? tous.filter(x => x.mag === mag) : tous, magNom = mag ? GR.nomMagasin(p, mag) : "";
     if (!L.length) throw new HttpsError("failed-precondition", mag ? `Aucun client ${/^[aeiouyàâéèêîïôû]/i.test(magNom) ? "d’" : "de "}${magNom} n’a accepté de recevoir vos offres par e-mail pour le moment.` : "Aucun client n’a accepté de recevoir vos offres par e-mail pour le moment.");
     const image = await enregistrerImage(d.image), j = jourMaroc(), qui = mailDe(req.auth);
-    let Lj = L, reste = [];
+    let Lj = L, reste = [], C = null, E = null;
     // réservation de la limite + création de l'envoi, ensemble (deux clics → un seul passe)
     const res = await db.runTransaction(async t => {
       const [es, qs, ls] = await t.getAll(eref, QUOTA, REGLAGE);
       if (es.exists) return { deja: es.data() };
-      const lim = limiteDe(ls), utilises = qs.exists && qs.data().jour === j ? qs.data().envoyes || 0 : 0;
-      const dispo = Math.max(0, lim - utilises);
+      C = compteursDe(qs); E = etatDe(C, reglagesDe(ls), cle);
+      const dispo = E.restant, quand = E.periode === "mois" ? "ce mois-ci" : "aujourd’hui";
       // trop pour aujourd'hui : l'ancienne app refuse (comme avant) ; la nouvelle répartit (le reste part les jours suivants à 10 h)
-      if (L.length > dispo && !etaler) throw new HttpsError("resource-exhausted", `Limite du jour atteinte : il reste ${pluriel(dispo, "e-mail")} aujourd’hui pour tous les commerces, et cet envoi en demande ${L.length}. Rien n’a été envoyé. Réessayez demain.`);
-      if (L.length > dispo && lim <= 0) throw new HttpsError("resource-exhausted", "Les e-mails promo sont arrêtés pour le moment (limite à 0). Contactez NFC WORK.");
+      if (L.length > dispo && !etaler) throw new HttpsError("resource-exhausted", `Limite atteinte : il reste ${pluriel(dispo, "e-mail")} ${quand} pour ce commerce, et cet envoi en demande ${L.length}. Rien n’a été envoyé.`);
+      if (L.length > dispo && (E.limite <= 0 || E.limiteCommerce <= 0)) throw new HttpsError("resource-exhausted", "Les e-mails promo sont arrêtés pour le moment (limite à 0). Contactez NFC WORK.");
       Lj = L.slice(0, dispo); reste = L.slice(dispo).map(x => x.cid);   // jamais deux fois le même client : chacun est soit aujourd'hui, soit dans « reste »
-      t.set(QUOTA, { jour: j, envoyes: utilises + Lj.length, maj: Timestamp.now() });
+      reserver(t, C, cle, Lj.length);
       t.create(eref, { pid, commerce: String(p.nom || "").slice(0, 60), de: exp.email, qui, objet, empreinte, image: image ? 1 : 0, prevus: L.length, envoyes: 0, echecs: 0, statut: "en cours", cree: Timestamp.now(),
         ...(mag ? { mag, magNom } : {}), ...(reste.length ? { reste, message, imageUrl: image || "", aujourdhui: Lj.length, jourSuite: j } : {}) });   // jourSuite : la suite commence demain
       return {};
@@ -388,37 +431,52 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     const { ok, ko, refus } = await envoiListe(ctx, Lj);
     const ou = magNom ? ` (${magNom})` : "", qr = { role: estAdmin ? "admin" : "gerant", qui, action: "email", pid, commerce: String(p.nom || "") };
     if (refus) {
-      await rendreQuota(j, Lj.length - ok);   // échecs + jamais tentés : rendus à la limite du jour
+      await rendreQuota(C, cle, Lj.length - ok);   // échecs + jamais tentés : rendus à la limite
       await eref.update({ envoyes: ok, echecs: Lj.length - ok, statut: ok ? "fini" : "refusé", fini: Timestamp.now(), ...(reste.length ? { reste: [], annules: reste.length } : {}) });
       await journal({ ...qr, detail: `E-mail « ${objet} »${ou} : adresse d’envoi ${exp.email} refusée par Brevo, ${ok} envoyé${ok > 1 ? "s" : ""}` });
       if (!ok) throw new HttpsError("failed-precondition", msgExpRefuse(exp));
       return { prevus: L.length, envoyes: ok, echecs: Lj.length - ok, de: exp.email };
     }
-    await rendreQuota(j, ko);   // les échecs ne comptent pas
+    await rendreQuota(C, cle, ko);   // les échecs ne comptent pas
     const suite = reste.length > 0;
     await eref.update({ envoyes: ok, echecs: ko, statut: suite ? "suite" : "fini", ...(suite ? {} : { fini: Timestamp.now() }) });
     await journal({ ...qr, detail: `E-mail « ${objet} »${ou} : ${ok} envoyé${ok > 1 ? "s" : ""}, ${ko} échec${ko > 1 ? "s" : ""}${suite ? `, ${reste.length} pour les jours suivants` : ""}` });
-    const q2 = await etatQuota();
-    return { prevus: L.length, envoyes: ok, echecs: ko, de: exp.email, ...(suite ? { reste: reste.length, joursEnPlus: q2.limite > 0 ? Math.ceil(reste.length / q2.limite) : null, quand: "demain à 10 h" } : {}) };
+    const q2 = await etatQuota(cle), pn = plan(reste.length, { ...q2, restant: 0 });
+    return { prevus: L.length, envoyes: ok, echecs: ko, de: exp.email, ...(suite ? { reste: reste.length, joursEnPlus: pn.joursEnPlus, quand: quandSuite(q2) } : {}) };
   });
 
   /* ===== 3 bis) la suite des envois répartis : chaque jour à 10 h, dans ce qui reste de la limite du jour ===== */
   async function continuer(id) {
     const eref = db.doc("kiffyEnvois/" + id), j = jourMaroc();
+    // 🔐 option e-mails coupée par NFC WORK : la suite est mise EN PAUSE (rien n'est annulé) ; réactivée : elle reprend
+    const s0 = await eref.get();
+    if (!s0.exists || !["suite", "pause"].includes(s0.data().statut)) return null;
+    const x0 = s0.data(), ps0 = await db.doc("fidProgrammes/" + x0.pid).get(), p0 = ps0.exists ? ps0.data() : null;
+    if (p0 && !emailsActifs(x0.pid, p0)) {
+      if (x0.statut !== "pause") {
+        await eref.update({ statut: "pause", raison: "option e-mails désactivée", pauseLe: Timestamp.now() });
+        await journal({ role: "systeme", action: "email", pid: x0.pid, commerce: String(p0.nom || ""), detail: `E-mail « ${x0.objet} » : suite en pause (option e-mails désactivée), ${pluriel((x0.reste || []).length, "e-mail")} en attente` });
+      }
+      return { pause: true };
+    }
+    if (x0.statut === "pause") await eref.update({ statut: "suite", raison: FieldValue.delete(), repriseLe: Timestamp.now() });
+    const cle = p0 ? cleExp(x0.pid, p0) : "p:" + x0.pid;
+    let C = null;
     // on prend les clients du jour ET on les retire de « reste » dans la même transaction : même si la fonction s'arrête, personne ne reçoit deux fois
     const pris = await db.runTransaction(async t => {
       const [es, qs, ls] = await t.getAll(eref, QUOTA, REGLAGE);
       if (!es.exists || es.data().statut !== "suite") return null;
-      const x = es.data(), lim = limiteDe(ls), utilises = qs.exists && qs.data().jour === j ? qs.data().envoyes || 0 : 0, dispo = Math.max(0, lim - utilises);
+      C = compteursDe(qs);
+      const x = es.data(), dispo = etatDe(C, reglagesDe(ls), cle).restant;
       if (x.jourSuite === j || !dispo) return null;   // une fois par jour ; rien de libre aujourd'hui → demain
       const L = (x.reste || []).slice(0, dispo);
-      t.set(QUOTA, { jour: j, envoyes: utilises + L.length, maj: Timestamp.now() });
+      reserver(t, C, cle, L.length);
       t.update(eref, { reste: (x.reste || []).slice(L.length), statut: "en cours", jourSuite: j });
       return { x, L };
     });
     if (!pris || !pris.L.length) return null;
     const { x, L } = pris, ps = await db.doc("fidProgrammes/" + x.pid).get(), p = ps.exists ? ps.data() : null;
-    const arret = async raison => { await rendreQuota(j, L.length); await eref.update({ statut: "arrêté", raison, annules: L.length + ((await eref.get()).data().reste || []).length, reste: [], fini: Timestamp.now() }); return { arret: raison }; };
+    const arret = async raison => { await rendreQuota(C, cle, L.length); await eref.update({ statut: "arrêté", raison, annules: L.length + ((await eref.get()).data().reste || []).length, reste: [], fini: Timestamp.now() }); return { arret: raison }; };
     if (!p) return arret("commerce introuvable");
     try { verifierCommerce(p); } catch (e) { return arret(e.message); }
     let exp; try { exp = await expediteurDe(x.pid, p, ps.ref); } catch (e) { return arret(e.message); }
@@ -433,7 +491,7 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     }
     const ctx = { pid: x.pid, p, exp, objet: x.objet, message: x.message || "", image: x.imageUrl || "", couleur: couleurDe(p), logo: logoUrl(x.pid, p) };
     const { ok, ko, refus } = await envoiListe(ctx, dest);
-    await rendreQuota(j, L.length - ok);   // ignorés (plus d'accord, désinscrits…) et échecs : rendus à la limite du jour
+    await rendreQuota(C, cle, L.length - ok);   // ignorés (plus d'accord, désinscrits…) et échecs : rendus à la limite
     const apres = (await eref.get()).data(), resteN = (apres.reste || []).length;
     const fin = refus || !resteN;
     await eref.update({ envoyes: (apres.envoyes || 0) + ok, echecs: (apres.echecs || 0) + ko, ignores: (apres.ignores || 0) + (L.length - dest.length),
@@ -442,7 +500,7 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     return { ok, ko, ignores: L.length - dest.length, reste: refus ? 0 : resteN };
   }
   const kiffyEmailSuite = onSchedule({ schedule: "0 10 * * *", timeZone: "Africa/Casablanca", region: REGION, secrets, timeoutSeconds: 540, memory: "512MiB", maxInstances: 1 }, async () => {
-    const s = await db.collection("kiffyEnvois").where("statut", "==", "suite").get();
+    const s = await db.collection("kiffyEnvois").where("statut", "in", ["suite", "pause"]).get();
     // le plus ancien d'abord : chaque envoi avance tant qu'il reste de la place aujourd'hui
     for (const d of s.docs.sort((a, b) => ((a.data().cree && a.data().cree.toMillis()) || 0) - ((b.data().cree && b.data().cree.toMillis()) || 0)))
       await continuer(d.id).then(r => r && console.log("suite", d.id, JSON.stringify(r))).catch(e => console.log("suite", d.id, e.message));
@@ -456,7 +514,7 @@ ${image ? `<img src="${esc(image)}" width="560" alt="" style="display:block;widt
     const n = await db.runTransaction(async t => {
       const s = await t.get(eref);
       if (!s.exists || s.data().pid !== pid) throw new HttpsError("not-found", "Envoi introuvable.");
-      if (s.data().statut !== "suite") throw new HttpsError("failed-precondition", s.data().statut === "en cours" ? "Cet envoi part en ce moment : réessayez dans quelques minutes." : "Cet envoi est déjà terminé.");
+      if (!["suite", "pause"].includes(s.data().statut)) throw new HttpsError("failed-precondition", s.data().statut === "en cours" ? "Cet envoi part en ce moment : réessayez dans quelques minutes." : "Cet envoi est déjà terminé.");
       const k = (s.data().reste || []).length; t.update(eref, { statut: "arrêté", raison: "arrêté par le commerce", annules: k, reste: [], fini: Timestamp.now() }); return k;
     });
     const x = (await eref.get()).data();
